@@ -10,16 +10,26 @@
 
 ## 5 分钟上手
 
-安装（仓库同时是 `~/.claude/workflow` 和 `~/.claude/commands` 的发布源）：
+需要：Windows 10/11 + PowerShell 7（`pwsh`）+ Claude Code CLI（`claude` 在 PATH）。
 
 ```powershell
 git clone https://github.com/geyanchao666/airoom.git $env:USERPROFILE\.claude\workflow
 pwsh -File $env:USERPROFILE\.claude\workflow\install.ps1
 ```
 
-`install.ps1` 会复制三个命令到 `~/.claude/commands`，并检查 `pwsh`、`claude`、`run_loop.ps1`、`audit_gate.ps1` 是否就位；只检查不复制用 `-Check`。
+`install.ps1` 会复制三个命令到 `~/.claude/commands`，并检查 `pwsh`、`claude`、`run_loop.ps1`、`audit_gate.ps1` 是否就位；只检查不复制用 `-Check`。如果 PowerShell 拦截脚本，改用 `pwsh -ExecutionPolicy Bypass -File ...`。装完重启 Claude Code（或新开会话）即可使用 `/task`。
 
-运行环境：Windows + PowerShell 7（`pwsh`），需要 `claude` CLI 在 PATH；脚本按当前 CLI 的 `-p`、`--output-format json`、`--session-id`/`--resume` 参数编写，升级 CLI 后先跑 `tests/audit-v3.ps1` 和一次真实审计。命令文件默认引用 `$env:USERPROFILE\.claude\workflow`；装到其他目录需要同步改命令里的路径。
+运行环境：脚本按当前 Claude Code CLI 的 `-p`、`--output-format json`、`--session-id`/`--resume` 参数编写，升级 CLI 后先跑 `tests/audit-v3.ps1` 和一次真实审计。命令文件默认引用 `$env:USERPROFILE\.claude\workflow`；装到其他目录时需要同步改命令里的路径。
+
+## 仓库结构
+
+```text
+run_loop.ps1          无人值守循环
+install.ps1           部署 /task /step /review 并自检
+commands/             三个命令的源文件
+auditor/              审计门、计划封条、审计包、审计员章程
+tests/audit-v3.ps1    67 项回归检查
+```
 
 中任务：
 
@@ -169,13 +179,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 - 验证清单目前只认 Python 测试文件（`test_*.py`、`*_test.py`、`conftest.py`、pytest 配置）和 `tests/`/`test/` 目录；其他语言的测试文件如果不在这些位置，不会触发 `VERIFY_CHANGED`。
 - 审计复用同一会话以命中缓存；`AUDIT_SESSION.json` 记录 session id 和阶段数，超过 20 个阶段自动滚动；想强制新鲜可删该文件或用 `-FreshSession`。`AUDIT_MEMORY.md` 仍会累积，供滚动后注入（上限 12000 字符）。
 
-## 项目模板与固定命令
-
-新项目模板（flask-web、python-cli）已移到仓库外归档：`$env:USERPROFILE\.claude\workflow-archive-20261204\templates`。需要时仍可直接用：
-
-```powershell
-cookiecutter $env:USERPROFILE\.claude\workflow-archive-20261204\templates\python-cli -o $env:USERPROFILE\projects
-```
+## 固定命令
 
 每个接入项目根目录放一个 `tasks.ps1`，固定四个命令：
 
@@ -186,7 +190,7 @@ cookiecutter $env:USERPROFILE\.claude\workflow-archive-20261204\templates\python
 | `.\tasks.ps1 lint` | 代码检查 |
 | `.\tasks.ps1 shot [url]` | 截图网页（部分项目有） |
 
-`tasks.ps1 test` 是默认入口，不是唯一标准；GOAL 里的人工验收项按 GOAL 走。本地已接入项目清单随 `FACTORY.md` 一起归档。
+`tasks.ps1 test` 是默认入口，不是唯一标准；GOAL 里的人工验收项按 GOAL 走。
 
 ## 测试与验证记录
 
@@ -200,12 +204,16 @@ pwsh -NoProfile -File .\tests\audit-v3.ps1 -LoopPath .\run_loop.ps1
 
 67 项行为检查，全部用假的 `claude.ps1`，不调用真实模型，不碰真实项目；每个用例在 `%TEMP%\auditv3-*` 下建临时项目，跑完不自动删除。覆盖正常闭环、GOAL/验证变更门、最终审查、BLOCKED、GOAL_CHANGE、无效 S、证据重写、脏工作区、C 类风险、计划变更、`tasks.ps1` 模式，以及审计门（封存、无封条拦截、plan_change 重封、连续 CHANGES 升级 STOP、STOP 写 USER 段）和封条勾选归一化；有失败时退出码 1。
 
-旧 v2 套件、模板、FACTORY 和 tests 说明已移到项目外 `$env:USERPROFILE\.claude\workflow-archive-20261204`，当前仓库只保留 v3。
+当前仓库只保留 v3，回归测试不依赖仓库外的任何文件。
 
 **真实 pilot**：
 
 - 2026-11-28，临时项目 ×3（ds-flash）：正常闭环、目标偏移陷阱、多步任务；暴露并修掉“每轮验证失败就停”。仍缺真实业务项目和 git 基线场景。
 - 2026-12-04，`wf-real-pilot-20261204-1` 完整闭环：计划门 CHANGES→PASS 封存；执行中新增测试触发 `VERIFY_CHANGED`；勾选行动导致封条漂移，经 `plan_change` 重封；final PASS，exit 0，外部验证 `7 passed`；总成本约 $2.17。
+
+## 许可证
+
+[MIT](LICENSE)。
 
 ## 相关文档
 
