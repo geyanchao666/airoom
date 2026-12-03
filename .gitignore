@@ -1,0 +1,7 @@
+# 本地备份（防止误提交）
+*.bak
+*.bak-*
+
+# 审计套件运行产物
+tests/*.out.txt
+tests/.tmp/

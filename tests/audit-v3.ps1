@@ -1,0 +1,285 @@
+param(
+    [string]$LoopPath = ''
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $LoopPath) {
+    $LoopPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'run_loop.ps1'
+}
+if (-not (Test-Path -LiteralPath $LoopPath -PathType Leaf)) {
+    Write-Host "找不到 run_loop.ps1: $LoopPath" -ForegroundColor Red
+    exit 1
+}
+
+$script:pass = 0
+$script:fail = 0
+function Check([string]$name, [bool]$ok, [string]$detail = '') {
+    if ($ok) {
+        $script:pass++
+        Write-Host "PASS  $name"
+    } else {
+        $script:fail++
+        Write-Host "FAIL  $name  $detail" -ForegroundColor Red
+    }
+}
+
+function New-Fixture([string]$name, [switch]$NoVerify, [switch]$TasksMode) {
+    $root = Join-Path $env:TEMP ('auditv3-' + $name + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $proj = Join-Path $root 'proj'
+    $bin = Join-Path $root 'bin'
+    New-Item -ItemType Directory -Path (Join-Path $proj '.task') -Force | Out-Null
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+
+    @'
+# GOAL
+## 成功信号
+- S1: fake feature works；验证：pwsh -File .task/verify.ps1
+'@ | Set-Content -LiteralPath (Join-Path $proj '.task\GOAL.md') -Encoding UTF8
+    '# STATE' | Set-Content -LiteralPath (Join-Path $proj '.task\STATE.md') -Encoding UTF8
+    '# PLAN' | Set-Content -LiteralPath (Join-Path $proj '.task\PLAN.md') -Encoding UTF8
+    '# EVIDENCE' | Set-Content -LiteralPath (Join-Path $proj '.task\EVIDENCE.md') -Encoding UTF8
+
+    if ($TasksMode) {
+        @'
+param($cmd)
+if ($cmd -eq 'test') { exit 0 }
+exit 1
+'@ | Set-Content -LiteralPath (Join-Path $proj 'tasks.ps1') -Encoding UTF8
+    } elseif (-not $NoVerify) {
+        @'
+$fail = 0
+function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:fail++ } }
+Check 'fake feature' $true
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'force-fail')) { exit 1 }
+if ($fail -gt 0) { exit 1 }
+'@ | Set-Content -LiteralPath (Join-Path $proj '.task\verify.ps1') -Encoding UTF8
+    }
+
+    @'
+$mode = 'normal'
+$mf = Join-Path (Get-Location) '.task\fake-mode'
+if (Test-Path -LiteralPath $mf) { $mode = (Get-Content -LiteralPath $mf -Raw -Encoding UTF8).Trim() }
+$ev = Join-Path (Get-Location) '.task\EVIDENCE.md'
+$text = if (Test-Path -LiteralPath $ev) { Get-Content -LiteralPath $ev -Raw -Encoding UTF8 } else { '' }
+$action = "`n## 行动 1`n- 目标：S1`n- 做了什么：fake`n- 验证：fake ok`n- 结果：PASS`n- 目标影响：S1 前进`n- 新发现：无`n- 计划变更：无`n- 风险：A"
+$reviewPass = "`n## 最终审查`n- S1: PASS — fake`n- 结论：可以交付"
+$reviewFail = "`n## 最终审查`n- S1: FAIL — fake`n- 结论：不能交付"
+$reviewMissing = "`n## 最终审查`n- 结论：待人工验收"
+switch ($mode) {
+  'blocked' { Add-Content -LiteralPath $ev -Value "`nBLOCKED: fake blocked" -Encoding UTF8 }
+  'goalchange' { Add-Content -LiteralPath $ev -Value "`nGOAL_CHANGE: fake change" -Encoding UTF8 }
+  'noevidence' { }
+  'badevidence' { Add-Content -LiteralPath $ev -Value "`n## 行动 1`n- 目标：S9`n- 验证：x`n- 结果：PASS" -Encoding UTF8 }
+  'rewrite' { Set-Content -LiteralPath $ev -Value $action -Encoding UTF8 }
+  'crisk' { Add-Content -LiteralPath $ev -Value "`n## 行动 1`n- 目标：S1`n- 验证：x`n- 结果：PASS`n- 风险：C" -Encoding UTF8 }
+  'planchange' {
+    if ($text -notmatch '## 行动') {
+      Add-Content -LiteralPath (Join-Path (Get-Location) '.task\PLAN.md') -Value "`n- [ ] A2: reordered" -Encoding UTF8
+      Add-Content -LiteralPath $ev -Value ($action + "`n- 计划变更：调整顺序`n`nGOAL_ACHIEVED: fake done") -Encoding UTF8
+    } elseif ($text -notmatch '## 最终审查') {
+      Add-Content -LiteralPath $ev -Value $reviewPass -Encoding UTF8
+    }
+  }
+  'reviewfail' {
+    if ($text -notmatch '## 行动') { Add-Content -LiteralPath $ev -Value ($action + "`n`nGOAL_ACHIEVED: fake done") -Encoding UTF8 }
+    elseif ($text -notmatch '## 最终审查') { Add-Content -LiteralPath $ev -Value $reviewFail -Encoding UTF8 }
+  }
+  'reviewmissing' {
+    if ($text -notmatch '## 行动') { Add-Content -LiteralPath $ev -Value ($action + "`n`nGOAL_ACHIEVED: fake done") -Encoding UTF8 }
+    elseif ($text -notmatch '## 最终审查') { Add-Content -LiteralPath $ev -Value $reviewMissing -Encoding UTF8 }
+  }
+  'incremental' {
+    if ($text -notmatch '## 行动') {
+      Add-Content -LiteralPath $ev -Value $action -Encoding UTF8
+    } elseif ($text -notmatch 'GOAL_ACHIEVED') {
+      Remove-Item -LiteralPath (Join-Path (Get-Location) '.task\force-fail') -Force -ErrorAction SilentlyContinue
+      Add-Content -LiteralPath $ev -Value ("`n## 行动 2`n- 目标：S1`n- 做了什么：fake second`n- 验证：fake ok`n- 结果：PASS`n- 目标影响：S1 前进`n- 新发现：无`n- 计划变更：无`n- 风险：A`n`nGOAL_ACHIEVED: fake done") -Encoding UTF8
+    } elseif ($text -notmatch '## 最终审查') {
+      Add-Content -LiteralPath $ev -Value $reviewPass -Encoding UTF8
+    }
+  }
+  default {
+    if ($text -notmatch '## 行动') {
+      Add-Content -LiteralPath $ev -Value ($action + "`n`nGOAL_ACHIEVED: fake done") -Encoding UTF8
+    } elseif ($text -notmatch '## 最终审查') {
+      Add-Content -LiteralPath $ev -Value $reviewPass -Encoding UTF8
+    }
+  }
+}
+'{"result":"fake ok","total_cost_usd":0,"num_turns":1}'
+'@ | Set-Content -LiteralPath (Join-Path $bin 'claude.ps1') -Encoding UTF8
+
+    return [pscustomobject]@{ Root = $root; Proj = $proj; Bin = $bin }
+}
+
+function Set-Mode($fx, [string]$mode) {
+    $mode | Set-Content -LiteralPath (Join-Path $fx.Proj '.task\fake-mode') -Encoding UTF8
+}
+
+function Run-Loop($fx, [string[]]$extra = @(), [int]$maxRounds = 3) {
+    $oldPath = $env:PATH
+    $env:PATH = "$($fx.Bin);$oldPath"
+    try {
+        $cliArgs = @('-NoProfile', '-File', $LoopPath, '-TaskDir', $fx.Proj, '-MaxRounds', $maxRounds) + $extra
+        $out = & pwsh @cliArgs 2>&1
+        return [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($out | Out-String) }
+    } finally {
+        $env:PATH = $oldPath
+    }
+}
+
+Write-Host '--- L1 正常闭环 ---'
+$fx = New-Fixture 'normal'
+$r = Run-Loop $fx
+Check 'L1 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+$ev = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\EVIDENCE.md') -Raw -Encoding UTF8
+Check 'L1 有行动块' ($ev -match '## 行动 1')
+Check 'L1 有最终审查' ($ev -match '## 最终审查')
+Check 'L1 有 loop-state' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\loop-state.json'))
+
+Write-Host '--- L2 GOAL 变更门 ---'
+$fx = New-Fixture 'goal-change'
+$r = Run-Loop $fx
+Check 'L2 首次 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+Add-Content -LiteralPath (Join-Path $fx.Proj '.task\GOAL.md') -Value "`n<!-- changed -->" -Encoding UTF8
+$r = Run-Loop $fx
+Check 'L2 GOAL 变更 exit 3' ($r.Code -eq 3) "code=$($r.Code)"
+Check 'L2 写了 GOAL_CHANGED' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\GOAL_CHANGED'))
+$r = Run-Loop $fx @('-AckGoalChange')
+Check 'L2 -AckGoalChange 不 exit 3' ($r.Code -ne 3) "code=$($r.Code)"
+$log = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\LOOP.log') -Raw -Encoding UTF8
+Check 'L2 ack 日志' ($log -match '已接受当前 GOAL')
+
+Write-Host '--- L3 验证变更门 ---'
+$fx = New-Fixture 'verify-change'
+$r = Run-Loop $fx
+Check 'L3 首次 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+Add-Content -LiteralPath (Join-Path $fx.Proj '.task\verify.ps1') -Value "`n# changed" -Encoding UTF8
+$r = Run-Loop $fx
+Check 'L3 验证变更 exit 2' ($r.Code -eq 2) "code=$($r.Code)"
+Check 'L3 写了 VERIFY_CHANGED' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\VERIFY_CHANGED.json'))
+$r = Run-Loop $fx @('-AckVerifyChanges')
+Check 'L3 -AckVerifyChanges 不 exit 2' ($r.Code -ne 2) "code=$($r.Code)"
+$log = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\LOOP.log') -Raw -Encoding UTF8
+Check 'L3 ack 日志' ($log -match '已接受当前验证清单')
+
+Write-Host '--- L4 最终审查验证失败门 ---'
+$fx = New-Fixture 'verify-fail'
+New-Item -ItemType File -Path (Join-Path $fx.Proj '.task\force-fail') | Out-Null
+$r = Run-Loop $fx
+Check 'L4 最终审查验证失败 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+
+Write-Host '--- L4b 中间验证失败可继续 ---'
+$fx = New-Fixture 'verify-incremental'
+New-Item -ItemType File -Path (Join-Path $fx.Proj '.task\force-fail') | Out-Null
+Set-Mode $fx 'incremental'
+$r = Run-Loop $fx
+Check 'L4b 中间失败后继续并 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+$ev = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\EVIDENCE.md') -Raw -Encoding UTF8
+Check 'L4b 有两轮行动' (($ev -match '## 行动 1') -and ($ev -match '## 行动 2'))
+$log = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\LOOP.log') -Raw -Encoding UTF8
+Check 'L4b 日志记录中间失败' ($log -match '外部验证未通过')
+Check 'L4b 最终验证通过' ($log -match '外部验证：通过')
+
+Write-Host '--- L5 BLOCKED ---'
+$fx = New-Fixture 'blocked'
+Set-Mode $fx 'blocked'
+$r = Run-Loop $fx
+Check 'L5 BLOCKED exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+Check 'L5 写了 BLOCKED 标记' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\BLOCKED'))
+$r = Run-Loop $fx @('-AckBlocked')
+Check 'L5 -AckBlocked 不 exit 1（但会再次 BLOCKED）' ($r.Code -eq 1) "code=$($r.Code)"
+$log = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\LOOP.log') -Raw -Encoding UTF8
+Check 'L5 ack 日志' ($log -match '已清除 BLOCKED')
+
+Write-Host '--- L6 GOAL_CHANGE 标记 ---'
+$fx = New-Fixture 'goal-change-marker'
+Set-Mode $fx 'goalchange'
+$r = Run-Loop $fx
+Check 'L6 GOAL_CHANGE exit 3' ($r.Code -eq 3) "code=$($r.Code)"
+Check 'L6 写了 GOAL_CHANGED' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\GOAL_CHANGED'))
+
+Write-Host '--- L7 无效 S 编号 ---'
+$fx = New-Fixture 'bad-evidence'
+Set-Mode $fx 'badevidence'
+$r = Run-Loop $fx
+Check 'L7 无效证据 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+
+Write-Host '--- L8 无证据 ---'
+$fx = New-Fixture 'no-evidence'
+Set-Mode $fx 'noevidence'
+$r = Run-Loop $fx
+Check 'L8 无证据 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+
+Write-Host '--- L9 EVIDENCE 被重写 ---'
+$fx = New-Fixture 'rewrite'
+Set-Mode $fx 'rewrite'
+$r = Run-Loop $fx
+Check 'L9 重写 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+Check 'L9 日志提示重写' ($r.Output -match 'EVIDENCE 被整体重写')
+
+Write-Host '--- L10 缺 GOAL ---'
+$fx = New-Fixture 'missing-goal'
+Remove-Item -LiteralPath (Join-Path $fx.Proj '.task\GOAL.md') -Force
+$r = Run-Loop $fx
+Check 'L10 缺 GOAL exit 2' ($r.Code -eq 2) "code=$($r.Code)"
+
+Write-Host '--- L11 缺验证入口 ---'
+$fx = New-Fixture 'missing-verify' -NoVerify
+$r = Run-Loop $fx
+Check 'L11 缺验证 exit 2' ($r.Code -eq 2) "code=$($r.Code)"
+
+Write-Host '--- L12 脏工作区 ---'
+$fx = New-Fixture 'dirty'
+& git -C $fx.Proj init 2>&1 | Out-Null
+& git -C $fx.Proj add .task 2>&1 | Out-Null
+& git -C $fx.Proj -c user.email=a@b.c -c user.name=test commit -m init 2>&1 | Out-Null
+'dirty' | Set-Content -LiteralPath (Join-Path $fx.Proj 'app.py') -Encoding UTF8
+$r = Run-Loop $fx
+Check 'L12 脏工作区 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+$r = Run-Loop $fx @('-AllowDirty')
+Check 'L12 -AllowDirty exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+
+Write-Host '--- L13 最大轮次 ---'
+$fx = New-Fixture 'max-rounds'
+Set-Mode $fx 'noevidence'
+$r = Run-Loop $fx -maxRounds 1
+Check 'L13 轮次用完 exit 2' ($r.Code -eq 2) "code=$($r.Code)"
+
+Write-Host '--- L14 最终审查 FAIL ---'
+$fx = New-Fixture 'review-fail'
+Set-Mode $fx 'reviewfail'
+$r = Run-Loop $fx
+Check 'L14 审查 FAIL exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+
+Write-Host '--- L15 最终审查缺 S ---'
+$fx = New-Fixture 'review-missing'
+Set-Mode $fx 'reviewmissing'
+$r = Run-Loop $fx
+Check 'L15 审查缺 S exit 2' ($r.Code -eq 2) "code=$($r.Code)"
+
+Write-Host '--- L16 C 类风险 ---'
+$fx = New-Fixture 'c-risk'
+Set-Mode $fx 'crisk'
+$r = Run-Loop $fx
+Check 'L16 C 类 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+
+Write-Host '--- L17 计划变更放行 ---'
+$fx = New-Fixture 'plan-change'
+Set-Mode $fx 'planchange'
+$r = Run-Loop $fx
+Check 'L17 计划变更 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+$plan = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\PLAN.md') -Raw -Encoding UTF8
+Check 'L17 PLAN 已改' ($plan -match 'A2: reordered')
+$ev = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\EVIDENCE.md') -Raw -Encoding UTF8
+Check 'L17 EVIDENCE 有变更记录' ($ev -match '计划变更：调整顺序')
+
+Write-Host '--- L18 tasks.ps1 验证模式 ---'
+$fx = New-Fixture 'tasks-mode' -TasksMode
+$r = Run-Loop $fx
+Check 'L18 tasks 模式 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+Check 'L18 日志识别 tasks' ($r.Output -match '外部验证: tasks')
+
+Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
+if ($script:fail -gt 0) { exit 1 }
+exit 0
