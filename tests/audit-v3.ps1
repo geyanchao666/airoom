@@ -24,12 +24,23 @@ function Check([string]$name, [bool]$ok, [string]$detail = '') {
     }
 }
 
-function New-Fixture([string]$name, [switch]$NoVerify, [switch]$TasksMode) {
-    $root = Join-Path $env:TEMP ('auditv3-' + $name + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+function New-TaskFixture([string]$prefix, [string]$name) {
+    $root = Join-Path $env:TEMP ($prefix + $name + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $proj = Join-Path $root 'proj'
-    $bin = Join-Path $root 'bin'
-    New-Item -ItemType Directory -Path (Join-Path $proj '.task') -Force | Out-Null
+    $meta = Join-Path $proj '.task'
+    New-Item -ItemType Directory -Path $meta -Force | Out-Null
+    return [pscustomobject]@{ Root = $root; Proj = $proj; Meta = $meta }
+}
+
+function Write-FakeClaude([string]$bin, [string]$content) {
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    $content | Set-Content -LiteralPath (Join-Path $bin 'claude.ps1') -Encoding UTF8
+}
+
+function New-Fixture([string]$name, [switch]$NoVerify, [switch]$TasksMode) {
+    $fx = New-TaskFixture 'auditv3-' $name
+    $proj = $fx.Proj
+    $meta = $fx.Meta
 
     @'
 # GOAL
@@ -56,7 +67,7 @@ if ($fail -gt 0) { exit 1 }
 '@ | Set-Content -LiteralPath (Join-Path $proj '.task\verify.ps1') -Encoding UTF8
     }
 
-    @'
+    $fake = @'
 $mode = 'normal'
 $mf = Join-Path (Get-Location) '.task\fake-mode'
 if (Test-Path -LiteralPath $mf) { $mode = (Get-Content -LiteralPath $mf -Raw -Encoding UTF8).Trim() }
@@ -108,9 +119,10 @@ switch ($mode) {
   }
 }
 '{"result":"fake ok","total_cost_usd":0,"num_turns":1}'
-'@ | Set-Content -LiteralPath (Join-Path $bin 'claude.ps1') -Encoding UTF8
-
-    return [pscustomobject]@{ Root = $root; Proj = $proj; Bin = $bin }
+'@
+    $bin = Join-Path $fx.Root 'bin'
+    Write-FakeClaude $bin $fake
+    return [pscustomobject]@{ Root = $fx.Root; Proj = $proj; Bin = $bin }
 }
 
 function Set-Mode($fx, [string]$mode) {
@@ -130,10 +142,9 @@ function Run-Loop($fx, [string[]]$extra = @(), [int]$maxRounds = 3) {
 }
 
 function New-SealFixture([string]$name) {
-    $root = Join-Path $env:TEMP ('auditv3-seal-' + $name + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    $proj = Join-Path $root 'proj'
-    $meta = Join-Path $proj '.task'
-    New-Item -ItemType Directory -Path $meta -Force | Out-Null
+    $fx = New-TaskFixture 'auditv3-seal-' $name
+    $proj = $fx.Proj
+    $meta = $fx.Meta
     @'
 # GOAL
 ## 用户原话
@@ -163,7 +174,7 @@ function New-SealFixture([string]$name) {
     '# STATE' | Set-Content -LiteralPath (Join-Path $meta 'STATE.md') -Encoding UTF8
     '# EVIDENCE' | Set-Content -LiteralPath (Join-Path $meta 'EVIDENCE.md') -Encoding UTF8
     'exit 0' | Set-Content -LiteralPath (Join-Path $meta 'verify.ps1') -Encoding UTF8
-    return [pscustomobject]@{ Root = $root; Proj = $proj }
+    return [pscustomobject]@{ Root = $fx.Root; Proj = $proj }
 }
 
 function Invoke-Seal($fx, [switch]$Check) {
@@ -177,8 +188,7 @@ function Invoke-Seal($fx, [switch]$Check) {
 function New-AuditFixture([string]$name) {
     $fx = New-SealFixture $name
     $bin = Join-Path $fx.Root 'bin'
-    New-Item -ItemType Directory -Path $bin -Force | Out-Null
-    @'
+    $fake = @'
 $mode = 'PASS'
 $mf = Join-Path (Get-Location) '.task\fake-verdict'
 if (Test-Path -LiteralPath $mf) { $mode = (Get-Content -LiteralPath $mf -Raw -Encoding UTF8).Trim() }
@@ -186,7 +196,8 @@ $text = "VERDICT: $mode`nGOAL: fake`nINFO: fake`nPATH: fake`nCHANGES:`n1. none"
 if ($mode -eq 'STOP') { $text += "`nUSER: fake stop; 选项A / 选项B" }
 @{ result = $text; session_id = 'fake-audit-session'; total_cost_usd = 0; is_error = $false; usage = @{ input_tokens = 1; output_tokens = 1; cache_read_input_tokens = 0; cache_creation_input_tokens = 0 } } | ConvertTo-Json -Compress
 exit 0
-'@ | Set-Content -LiteralPath (Join-Path $bin 'claude.ps1') -Encoding UTF8
+'@
+    Write-FakeClaude $bin $fake
     return $fx
 }
 

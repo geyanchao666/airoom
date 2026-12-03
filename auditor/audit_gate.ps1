@@ -66,12 +66,20 @@ function Write-GateLog([string]$line) {
     Add-Content -LiteralPath $gateLogPath -Value ("[" + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + "] " + $line) -Encoding UTF8
 }
 
+function Invoke-SealCheck {
+    $raw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Check 2>&1
+    return [pscustomobject]@{
+        Exit = $LASTEXITCODE
+        Out  = ((@($raw) | Out-String).TrimEnd())
+    }
+}
+
 # ---------- 计划封条前置检查 ----------
 $sealed = $false
 if ($Stage -in @('step','final')) {
-    $sealRaw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Check 2>&1
-    $sealExit = $LASTEXITCODE
-    $sealOut = (@($sealRaw) | Out-String).TrimEnd()
+    $chk = Invoke-SealCheck
+    $sealExit = $chk.Exit
+    $sealOut = $chk.Out
     if ($sealExit -ne 0) {
         Write-Output 'gate_status=blocked_plan_seal'
         Write-Output $sealOut
@@ -82,9 +90,9 @@ if ($Stage -in @('step','final')) {
     $sealed = $true
 }
 if ($Stage -eq 'plan_change') {
-    $sealRaw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Check 2>&1
-    $sealExit = $LASTEXITCODE
-    $sealOut = (@($sealRaw) | Out-String).TrimEnd()
+    $chk = Invoke-SealCheck
+    $sealExit = $chk.Exit
+    $sealOut = $chk.Out
     if ($sealExit -eq 0) {
         Write-Output 'gate_status=no_plan_change'
         Write-Output 'PLAN_SEAL.json 与当前 GOAL/PLAN/验证入口一致，没有计划变更需要审计。'

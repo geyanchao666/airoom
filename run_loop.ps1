@@ -86,16 +86,6 @@ function Write-TextAtomic([string]$path, [string]$text) {
     [System.IO.File]::Move($tmp, $path, $true)
 }
 
-function Backup-Current([string]$path, [string]$label) {
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-    if (-not (Test-Path -LiteralPath $rejectedDir)) { New-Item -ItemType Directory -Path $rejectedDir -Force | Out-Null }
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-    $name = [System.IO.Path]::GetFileName($path)
-    $dst = Join-Path $rejectedDir ('{0}.{1}.{2}.bak' -f $name, $label, $stamp)
-    [System.IO.File]::Copy($path, $dst, $true)
-    return $dst
-}
-
 function Get-NormalizedText([string]$text) {
     if ($null -eq $text) { return '' }
     return (($text -replace "`r`n", "`n") -replace "`r", "`n")

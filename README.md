@@ -67,21 +67,13 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 
 ## 三档用法
 
-### 小任务：直接说
+| 档位 | 用法 | 要点 |
+|---|---|---|
+| 小任务 | 直接说 | 一句话说清、改一两个文件，不用工作台 |
+| 中任务 | `/task` → `/step` → `/review` | `/task` 做目标审计、专业来源调研和只读发现；`/step` 每轮自检目标、自选一个推进 `S<id>` 的行动并留痕；`/review` 逐条判 `PASS`/`FAIL`/`无法验证`/`待人工确认` |
+| 大任务 | `run_loop.ps1` 跑循环，完了再 `/review` | 无人值守；计划和状态由循环维护 |
 
-一句话说清、改一两个文件的，不用工作台。
-
-### 中任务：`/task` + `/step` + `/review`
-
-`/task` 会先做目标审计、外部信息调研（专业来源：官方文档/GitHub/标准/论文）和只读发现，确认后生成 `.task/GOAL.md`、`STATE.md`、`PLAN.md`、`EVIDENCE.md`；ops/mixed 还会生成 `verify.ps1`。
-
-之后每轮 `/step`：模型先读四件套，做目标自检（目标/路线是否仍成立、有没有更便宜方案），再自己选一个最能推进某个 `S<id>` 的行动；做、验证、追加证据、更新 STATE/PLAN，然后停下。计划可以改，但要在 PLAN 的“计划变更记录”和 EVIDENCE 的“计划变更：”里留痕。
-
-全部做完后 `/review`：逐条判定 `S1..Sn` 为 `PASS` / `FAIL` / `无法验证` / `待人工确认`。有 FAIL 或必需项无法验证，就不能交付。
-
-### 大任务：`run_loop.ps1`
-
-循环跑完后再手动跑一次 `/review` 做最终把关。
+`/task` 会生成 `GOAL.md`、`STATE.md`、`PLAN.md`、`EVIDENCE.md`；ops/mixed 还会生成 `verify.ps1`。计划可以改，但要在 PLAN 的“计划变更记录”和 EVIDENCE 的“计划变更：”里留痕。有 FAIL 或必需项无法验证，就不能交付。
 
 ## 独立审计门
 
@@ -196,7 +188,7 @@ cookiecutter $env:USERPROFILE\.claude\workflow-archive-20261204\templates\python
 
 `tasks.ps1 test` 是默认入口，不是唯一标准；GOAL 里的人工验收项按 GOAL 走。本地已接入项目清单随 `FACTORY.md` 一起归档。
 
-## 测试与 pilot
+## 测试与验证记录
 
 ```powershell
 # 测仓库根目录的 run_loop.ps1
@@ -210,14 +202,10 @@ pwsh -NoProfile -File .\tests\audit-v3.ps1 -LoopPath .\run_loop.ps1
 
 旧 v2 套件、模板、FACTORY 和 tests 说明已移到项目外 `$env:USERPROFILE\.claude\workflow-archive-20261204`，当前仓库只保留 v3。
 
-**2026-11-28**：在临时项目上用 ds-flash 跑过三次，验证了模型自选行动、目标链接、真实输出、外部验证门、目标变更门，以及中间轮次失败后继续。仍缺真实业务项目 pilot 和 git 基线场景。
+**真实 pilot**：
 
-**2026-12-04，审计闭环**：在 `wf-real-pilot-20261204-1` 上跑完计划门 → 执行 → 交付门：
-
-- 计划门第 1 次 CHANGES，指出 A1 只跑 pytest 证明不了新函数；补 `python -c` 断言后 PASS、封存。
-- 执行第 2 轮新增 3 个测试触发 `VERIFY_CHANGED`；宿主核对纯新增后 `-AckVerifyChanges`。
-- 模型勾选 A1/A2 导致封条漂移；审计员 CHANGES，要求宿主重跑 7 passed、补变更记录、改 STATE；补齐后 PASS、审计员重封。
-- 最终审查 + 最终审计 PASS，exit 0；外部验证 `7 passed`。审计 6 次约 $1.28，执行模型 3 轮约 $0.89，合计约 $2.17（第三方计费可能不同）。
+- 2026-11-28，临时项目 ×3（ds-flash）：正常闭环、目标偏移陷阱、多步任务；暴露并修掉“每轮验证失败就停”。仍缺真实业务项目和 git 基线场景。
+- 2026-12-04，`wf-real-pilot-20261204-1` 完整闭环：计划门 CHANGES→PASS 封存；执行中新增测试触发 `VERIFY_CHANGED`；勾选行动导致封条漂移，经 `plan_change` 重封；final PASS，exit 0，外部验证 `7 passed`；总成本约 $2.17。
 
 ## 相关文档
 
