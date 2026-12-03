@@ -493,6 +493,7 @@ Write-Host '--- L27 旧 PASS 裁决不能洗白非 0 退出 ---'
 Check 'L27 非0退出+PASS文件仍 CHANGES' ((Merge-AuditVerdict 1 'PASS') -eq 'CHANGES')
 Check 'L27 0退出+PASS文件 PASS' ((Merge-AuditVerdict 0 'PASS') -eq 'PASS')
 Check 'L27 STOP退出+PASS文件 STOP' ((Merge-AuditVerdict 3 'PASS') -eq 'STOP')
+Check 'L27 STOP退出+CHANGES文件仍 STOP' ((Merge-AuditVerdict 3 'CHANGES') -eq 'STOP')
 Check 'L27 2退出+CHANGES文件 CHANGES' ((Merge-AuditVerdict 2 'CHANGES') -eq 'CHANGES')
 Check 'L27 4退出+空文件 CHANGES' ((Merge-AuditVerdict 4 '') -eq 'CHANGES')
 

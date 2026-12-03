@@ -28,7 +28,7 @@ run_loop.ps1          无人值守循环
 install.ps1           部署 /task /step /review 并自检
 commands/             三个命令的源文件
 auditor/              审计门、计划封条、审计包、审计员章程
-tests/audit-v3.ps1    99 项回归检查
+tests/audit-v3.ps1    100 项回归检查
 ```
 
 中任务：
@@ -182,8 +182,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 - 验证清单按目录（`tests/`、`test/`、`__tests__/`）和常见命名/配置识别测试；自定义命名的测试文件仍可能漏掉，不会触发 `VERIFY_CHANGED`。
 - 审计复用同一会话以命中缓存；`AUDIT_SESSION.json` 记录 session id 和阶段数，超过 20 个阶段自动滚动；想强制新鲜可删该文件或用 `-FreshSession`。`AUDIT_MEMORY.md` 仍会累积，供滚动后注入（上限 12000 字符）。
 - 审计进程默认把 `MAX_THINKING_TOKENS` 设为 0 以省成本；环境变量已设置时尊重原值。需要更深的判断，可在运行前自行设置该环境变量。
-- 审计员的边界是工具白名单 + 章程提示词，不是技术沙箱：`Read` 能读任务目录外的文件，`WebSearch` 能外发查询；不可信仓库不要配高权限环境。
-- 审计包对仓库内容没有技术隔离；EVIDENCE、代码注释里的文字可能带偏审计员。章程要求把这些内容当证据，不当指令。
+- 审计员的边界是工具白名单 + 章程提示词，不是技术沙箱：`Read` 能读任务目录外文件，`WebSearch` 能外发查询；EVIDENCE、代码注释里的文字也可能带偏审计员。不可信仓库不要配高权限环境。
 
 ## 固定命令
 
@@ -208,7 +207,7 @@ pwsh -NoProfile -File .\tests\audit-v3.ps1
 pwsh -NoProfile -File .\tests\audit-v3.ps1 -LoopPath .\run_loop.ps1
 ```
 
-99 项行为检查，全部用假的 `claude.ps1`，不调用真实模型，不碰真实项目；每个用例在 `%TEMP%\auditv3-*` 下建临时项目，跑完不自动删除。覆盖正常闭环、GOAL/验证变更门、最终审查、BLOCKED、GOAL_CHANGE、无效 S、证据重写、脏工作区、C 类风险、计划变更、`tasks.ps1` 模式、非 Python 测试发现、并发锁、审计裁决 fail-open、lint fail-open、GOAL 重封需 ack，以及审计门（封存、无封条拦截、plan_change 重封、连续 CHANGES 升级 STOP、STOP 写 USER 段）和封条勾选归一化；有失败时退出码 1。
+100 项行为检查，全部用假的 `claude.ps1`，不调用真实模型，不碰真实项目；每个用例在 `%TEMP%\auditv3-*` 下建临时项目，跑完不自动删除。覆盖正常闭环、GOAL/验证变更门、最终审查、BLOCKED、GOAL_CHANGE、无效 S、证据重写、脏工作区、C 类风险、计划变更、`tasks.ps1` 模式、非 Python 测试发现、并发锁、审计裁决 fail-open、lint fail-open、GOAL 重封需 ack，以及审计门（封存、无封条拦截、plan_change 重封、连续 CHANGES 升级 STOP、STOP 写 USER 段）和封条勾选归一化；有失败时退出码 1。
 
 当前仓库只保留 v3，回归测试不依赖仓库外的任何文件。
 
@@ -228,4 +227,4 @@ pwsh -NoProfile -File .\tests\audit-v3.ps1 -LoopPath .\run_loop.ps1
 - `install.ps1`：一键部署命令并自检
 - `commands/task.md`、`commands/step.md`、`commands/review.md`：三个命令的完整规则
 - `auditor/AUDITOR_CHARTER.md`：审计员章程
-- `tests/audit-v3.ps1`：99 项回归检查
+- `tests/audit-v3.ps1`：100 项回归检查

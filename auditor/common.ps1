@@ -36,15 +36,23 @@ function Get-PlanHash([string]$path) {
 }
 
 function Merge-AuditVerdict([int]$exitCode, [string]$fileVerdict) {
-    # 退出码是硬信号：非 0 退出永远不能靠裁决文件升级成 PASS。
-    $v = 'CHANGES'
-    if ($exitCode -eq 0) { $v = 'PASS' }
-    elseif ($exitCode -eq 3) { $v = 'STOP' }
+    # 退出码是硬信号：非 0 退出永远不能靠裁决文件升级成 PASS；STOP 也不被降级。
+    if ($exitCode -eq 3) { return 'STOP' }
     $fv = ''
     if ($fileVerdict) { $fv = $fileVerdict.Trim().ToUpperInvariant() }
-    if ($fv -in @('CHANGES','STOP')) { return $fv }
-    if ($fv -eq 'PASS' -and $exitCode -eq 0) { return 'PASS' }
-    return $v
+    if ($fv -eq 'STOP') { return 'STOP' }
+    if ($fv -eq 'CHANGES') { return 'CHANGES' }
+    if ($exitCode -eq 0) { return 'PASS' }
+    return 'CHANGES'
+}
+
+function Read-SealFile([string]$path) {
+    try {
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            return Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+        }
+    } catch { }
+    return $null
 }
 
 function Short-Hash([string]$h) {

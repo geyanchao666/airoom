@@ -77,6 +77,17 @@ function Invoke-SealCheck {
     }
 }
 
+function Invoke-SealApprove([string]$approvedBy, [string]$reason) {
+    $a = @('-NoProfile', '-File', $sealScript, '-TaskDir', $root, '-Approve', '-ApprovedBy', $approvedBy, '-VerifyScript', $VerifyScript)
+    if ($reason) { $a += @('-Reason', $reason) }
+    if ($AckGoalChange) { $a += '-AckGoalChange' }
+    $raw = & $pwshExe @a 2>&1
+    return [pscustomobject]@{
+        Exit = $LASTEXITCODE
+        Out  = ((@($raw) | Out-String).TrimEnd())
+    }
+}
+
 # ---------- 计划封条前置检查 ----------
 $sealed = $false
 if ($Stage -in @('step','final')) {
@@ -110,12 +121,9 @@ if ($Stage -eq 'plan_change') {
     }
 }
 
-if ($Stage -in @('plan','plan_change') -and -not $AckGoalChange -and (Test-Path -LiteralPath $sealPath -PathType Leaf)) {
-    $sealedGoal = ''
-    try {
-        $sealObj = Get-Content -LiteralPath $sealPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
-        $sealedGoal = [string](Get-Value $sealObj 'goalSha256')
-    } catch { }
+if ($Stage -in @('plan','plan_change') -and -not $AckGoalChange) {
+    $sealObj = Read-SealFile $sealPath
+    $sealedGoal = [string](Get-Value $sealObj 'goalSha256')
     if ($sealedGoal -and $sealedGoal -ne (Get-Sha $goalPath)) {
         Write-Output 'gate_status=blocked_goal_change'
         Write-Output 'GOAL 已变化：需要用户确认后加 -AckGoalChange，才允许审计与重封。'
@@ -198,9 +206,7 @@ $auditArgs = @(
 if ($NoMemory) { $auditArgs += '-NoMemory' }
 if ($FreshSession) { $auditArgs += '-FreshSession' }
 
-if (Test-Path -LiteralPath $verdictPath -PathType Leaf) {
-    Remove-Item -LiteralPath $verdictPath -Force
-}
+Remove-Item -LiteralPath $verdictPath -Force -ErrorAction SilentlyContinue
 
 $auditExit = 0
 try {
@@ -251,12 +257,10 @@ $cycles[$Stage] = [ordered]@{
 # ---------- PASS 后封存计划 ----------
 $sealAfter = ''
 if ($verdict -eq 'PASS' -and $Stage -eq 'plan' -and $ApprovePlan) {
-    $sealArgs = @('-NoProfile', '-File', $sealScript, '-TaskDir', $root, '-Approve', '-ApprovedBy', 'user', '-VerifyScript', $VerifyScript)
-    if ($AckGoalChange) { $sealArgs += '-AckGoalChange' }
-    $sealRaw = & $pwshExe @sealArgs 2>&1
-    $sealAfter = (@($sealRaw) | Out-String).TrimEnd()
+    $sr = Invoke-SealApprove 'user' ''
+    $sealAfter = $sr.Out
     Write-Output $sealAfter
-    if ($LASTEXITCODE -ne 0) {
+    if ($sr.Exit -ne 0) {
         Write-Output 'gate_status=seal_failed'
         Write-GateLog "stage=$Stage seal_failed"
         exit 4
@@ -264,12 +268,10 @@ if ($verdict -eq 'PASS' -and $Stage -eq 'plan' -and $ApprovePlan) {
     $sealed = $true
 }
 if ($verdict -eq 'PASS' -and $Stage -eq 'plan_change') {
-    $sealArgs = @('-NoProfile', '-File', $sealScript, '-TaskDir', $root, '-Approve', '-ApprovedBy', 'auditor', '-Reason', $Reason, '-VerifyScript', $VerifyScript)
-    if ($AckGoalChange) { $sealArgs += '-AckGoalChange' }
-    $sealRaw = & $pwshExe @sealArgs 2>&1
-    $sealAfter = (@($sealRaw) | Out-String).TrimEnd()
+    $sr = Invoke-SealApprove 'auditor' $Reason
+    $sealAfter = $sr.Out
     Write-Output $sealAfter
-    if ($LASTEXITCODE -ne 0) {
+    if ($sr.Exit -ne 0) {
         Write-Output 'gate_status=seal_failed'
         Write-GateLog "stage=$Stage seal_failed"
         exit 4

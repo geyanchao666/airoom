@@ -11,9 +11,8 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
 - `status=changed`：PLAN/GOAL/验证入口变了。不要直接执行；先跑
   `audit_gate.ps1 -TaskDir <项目根> -Stage plan_change -Reason "<改了什么、为什么>"`，
   审计 PASS 后会自动重新封存，再继续。
-- 如果 GOAL 也变了：不要自己改 GOAL。先在对话里向用户确认目标变更；用户确认后，才在
-  plan_change 命令上加 `-AckGoalChange`。输出 `status=goal_changed_requires_user` 或
-  `gate_status=blocked_goal_change` 都是停止信号，不要绕过。
+- GOAL 也变了：不要自己改；先向用户确认，确认后才在 plan_change 上加 `-AckGoalChange`。
+  `status=goal_changed_requires_user` / `gate_status=blocked_goal_change` 都是停止信号。
 - `status=missing`：计划从未封存，先走 `/task` 的计划门禁，不要执行。
 
 ## 流程

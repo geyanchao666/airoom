@@ -100,11 +100,7 @@ if ($lintErrors -gt 0) {
     exit 2
 }
 
-$old = $null
-if (Test-Path -LiteralPath $sealPath -PathType Leaf) {
-    try { $old = Get-Content -LiteralPath $sealPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable }
-    catch { $old = $null }
-}
+$old = Read-SealFile $sealPath
 
 $same = $false
 if ($old) {
