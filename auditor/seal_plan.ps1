@@ -50,7 +50,7 @@ if (-not $verifyPath) {
 }
 
 $goalHash = Get-Sha $goalPath
-$planHash = Get-Sha $planPath
+$planHash = Get-PlanHash $planPath
 $verifyHash = Get-Sha $verifyPath
 $verifyRel = [System.IO.Path]::GetRelativePath($root, $verifyPath).Replace('\', '/')
 

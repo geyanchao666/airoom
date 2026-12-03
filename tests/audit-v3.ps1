@@ -10,6 +10,7 @@ if (-not (Test-Path -LiteralPath $LoopPath -PathType Leaf)) {
     Write-Host "找不到 run_loop.ps1: $LoopPath" -ForegroundColor Red
     exit 1
 }
+$auditorDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'auditor'
 
 $script:pass = 0
 $script:fail = 0
@@ -126,6 +127,51 @@ function Run-Loop($fx, [string[]]$extra = @(), [int]$maxRounds = 3) {
     } finally {
         $env:PATH = $oldPath
     }
+}
+
+function New-SealFixture([string]$name) {
+    $root = Join-Path $env:TEMP ('auditv3-seal-' + $name + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $proj = Join-Path $root 'proj'
+    $meta = Join-Path $proj '.task'
+    New-Item -ItemType Directory -Path $meta -Force | Out-Null
+    @'
+# GOAL
+## 用户原话
+- 做一个小功能
+## 任务类型
+- code
+## 成功信号
+- S1: 功能可用；验证：pwsh -File .task/verify.ps1
+## 非目标
+- 无
+## 约束
+- 无
+## 未决问题
+- 无
+## 目标变更记录
+- 无
+'@ | Set-Content -LiteralPath (Join-Path $meta 'GOAL.md') -Encoding UTF8
+    @'
+# PLAN
+## 当前路线
+- [ ] A1: 实现功能
+  目标：S1
+  验证：pwsh -File .task/verify.ps1
+## 计划变更记录
+- 无
+'@ | Set-Content -LiteralPath (Join-Path $meta 'PLAN.md') -Encoding UTF8
+    '# STATE' | Set-Content -LiteralPath (Join-Path $meta 'STATE.md') -Encoding UTF8
+    '# EVIDENCE' | Set-Content -LiteralPath (Join-Path $meta 'EVIDENCE.md') -Encoding UTF8
+    'exit 0' | Set-Content -LiteralPath (Join-Path $meta 'verify.ps1') -Encoding UTF8
+    return [pscustomobject]@{ Root = $root; Proj = $proj }
+}
+
+function Invoke-Seal($fx, [switch]$Check) {
+    $sealScript = Join-Path $auditorDir 'seal_plan.ps1'
+    $a = @('-NoProfile', '-File', $sealScript, '-TaskDir', $fx.Proj)
+    if ($Check) { $a += '-Check' } else { $a += @('-Approve', '-ApprovedBy', 'test') }
+    $out = & pwsh @a 2>&1
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($out | Out-String) }
 }
 
 Write-Host '--- L1 正常闭环 ---'
@@ -279,6 +325,22 @@ $fx = New-Fixture 'tasks-mode' -TasksMode
 $r = Run-Loop $fx
 Check 'L18 tasks 模式 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
 Check 'L18 日志识别 tasks' ($r.Output -match '外部验证: tasks')
+
+Write-Host '--- L19 封条忽略勾选状态 ---'
+$fx = New-SealFixture 'checkbox'
+$r = Invoke-Seal $fx
+Check 'L19 封条创建 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Check 'L19 封条创建 status=sealed' ($r.Output -match 'status=sealed')
+$planPath = Join-Path $fx.Proj '.task\PLAN.md'
+$planText = [System.IO.File]::ReadAllText($planPath, [System.Text.Encoding]::UTF8)
+$flipped = $planText -replace '- \[ \] A1', '- [x] A1'
+[System.IO.File]::WriteAllText($planPath, $flipped, [System.Text.UTF8Encoding]::new($false))
+$r = Invoke-Seal $fx -Check
+Check 'L19 勾选后封条仍 ok' (($r.Code -eq 0) -and ($r.Output -match 'status=ok')) "code=$($r.Code) out=$($r.Output)"
+$changed = $planText -replace '- \[ \] A1: 实现功能', '- [ ] A1: 实现功能（改）'
+[System.IO.File]::WriteAllText($planPath, $changed, [System.Text.UTF8Encoding]::new($false))
+$r = Invoke-Seal $fx -Check
+Check 'L19 改行动文本触发 changed' (($r.Code -eq 2) -and ($r.Output -match 'status=changed')) "code=$($r.Code) out=$($r.Output)"
 
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }

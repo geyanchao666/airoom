@@ -51,7 +51,7 @@ if (-not $state) { throw "缺少 STATE.md：$statePath" }
 if (-not $evidence) { throw "缺少 EVIDENCE.md：$evidencePath" }
 
 $goalHash = Get-Sha $goalPath
-$planHash = Get-Sha $planPath
+$planHash = Get-PlanHash $planPath
 $stateHash = Get-Sha $statePath
 $evidenceHash = Get-Sha $evidencePath
 
