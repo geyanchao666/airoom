@@ -212,6 +212,16 @@ Check 'S3 模型文件' (Test-Path '<项目路径>\models\SenseVoice-Small\Sense
 if ($fail -gt 0) { exit 1 }
 ```
 
+## 5.2 验证器自检（中大型/关键任务必做）
+
+验证脚本是模型写的；哈希只防篡改，不防它一开始就太弱。封计划前做一次负向对照（不是业务改动，改动必须可恢复）：
+
+1. 故意改坏一个已知行为，跑验证入口，必须变红（exit 非 0 / FAIL）；仍然全绿就是验证器太弱，先补验证，不要封计划。
+2. 恢复后必须重新变绿；两次命令和输出摘要写进 EVIDENCE。
+3. 无法安全注入失败时，在 STATE/EVIDENCE 记录原因和风险，并告诉用户。
+
+优先在临时副本里做；不要动用户已有的未提交改动，也不要改测试断言来“通过”自检。
+
 ## 6. 写 `.task/EVIDENCE.md`（先建空模板）
 
 ```markdown
@@ -264,16 +274,17 @@ if ($fail -gt 0) { exit 1 }
 用户确认计划后，先跑独立计划审计并封存计划，再开始执行。不要跳过。
 
 1. 确认外部验证入口存在：项目根有 `tasks.ps1`，或 `.task/verify.ps1`。没有就先补；没有验证入口不能封计划。
-2. 运行（`-ApprovePlan` 只能在用户明确确认计划后使用）：
+2. 中大型/关键任务：先完成 5.2 的验证器负向对照，把结果写进 EVIDENCE。
+3. 运行（`-ApprovePlan` 只能在用户明确确认计划后使用）：
 
    ```powershell
    pwsh -NoProfile -File $env:USERPROFILE\.claude\workflow\auditor\audit_gate.ps1 -TaskDir <项目根> -Stage plan -ApprovePlan -StageNote "用户已确认计划，准备执行 A1"
    ```
 
-3. 按结果处理：
+4. 按结果处理：
    - `gate_status=pass`：计划已写入 `.task/PLAN_SEAL.json`，可以进入 `/step`。
    - `gate_status=changes`：读 `.task/AUDIT_VERDICT.json`，只改审计指出的计划/目标问题，改完重跑本命令；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
    - `gate_status=stop`：停止，把 `AUDIT_VERDICT.json` 里的 `USER:` 段原样转告用户，等用户处理。
    - `gate_status=blocked_plan_seal` / `error`：按输出修，不要绕过门禁。
    - `gate_status=blocked_goal_change`：GOAL 相对旧封条变了；先向用户确认，再带 `-AckGoalChange` 重跑。
-4. 门禁通过前，不许改业务代码、配置或系统状态。
+5. 门禁通过前，不许改业务代码、配置或系统状态。

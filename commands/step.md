@@ -74,13 +74,14 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
    - 本步写了 `GOAL_ACHIEVED`：把 `-Stage step` 改为 `-Stage final`，在交给用户前跑最终审计；审计 PASS 也不等于用户验收。
 
 8. **停下报告**
-   - 做了什么、对应哪个 `S<id>`、验证输出、目标影响、下一步候选
+   - 一页摘要：做了什么、对应哪个 `S<id>`、验证输出、目标影响、下一步候选；详细日志放 EVIDENCE，不整段贴终端
    - 默认停；用户说"连续做 N 步"才继续；失败/BLOCKED/GOAL_CHANGE/C 类立即停
    - 如果写了 `GOAL_ACHIEVED`：提醒用户跑 `/review`（或循环的最终审查），不要自己宣布完成
 
 ## 硬规则
 
 - 不许改 GOAL 的"用户原话 / 成功信号 / 非目标"；目标变了只能写 `GOAL_CHANGE`
+- `-AckGoalChange` / `-AckVerifyChanges` / `-AckBlocked` 只能在用户明确同意后使用；不要自己决定
 - 不许改验证脚本/测试来让结果通过；要改先停下来问用户
 - 不许覆盖 EVIDENCE；只能追加
 - 不许没有验证输出就写 PASS/完成

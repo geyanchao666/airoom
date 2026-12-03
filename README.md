@@ -163,6 +163,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 - EVIDENCE 的格式检查只是语法门；外部验证和 `/review` 才是硬门。
 - 外部验证只覆盖它能测的部分；人工验收项必须由 `/review` 和你确认。
 - `-ApprovePlan` 是模型/宿主执行的开关，不是“用户已确认”的独立宿主证据；确认发生在对话里，审计包只看到 StageNote。需要更强证据时，由用户自己在终端执行计划门禁。
+- `gate_status=pass` / exit 0 只代表验证退出 0 且审计未反对，不等于业务正确、覆盖充分或人工验收；交付以 `/review` 摘要和你的确认为准。
 
 **循环行为**
 
@@ -174,6 +175,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 **验证与审计**
 
 - 验证脚本/测试按原始字节哈希；只换行符或编码变化也会被当成变更，需要 `-AckVerifyChanges`。
+- 验证脚本由模型写；哈希只防篡改，不防一开始就弱。中大型任务按 `commands/task.md` 5.2 做负向对照（改坏→红→恢复→绿），否则全绿只是弱证据。
 - 任务本身要新增测试时也会触发 `VERIFY_CHANGED`；这是有意的防放水门。确认是纯新增/未削弱原有断言后，用 `-AckVerifyChanges` 放行。
 - 最终审查和审计员都是同一个模型；关键交付建议用更强的模型跑 `/review`。
 - 审计员只读、看审计包，不是沙箱，也可能判错；它拦的是目标漂移/无意义工作/路径走不通，不替代外部验证和你的验收。
