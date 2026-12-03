@@ -25,9 +25,10 @@ description: 交活前对照 GOAL 的成功信号审查：跑验证、查证据�
 
 3. **自己跑验证**
    - 先读 GOAL 的任务类型
+   - 验证入口优先看 `.task/PLAN_SEAL.json` 的 `verifyPath`（自定义入口时尤其重要）；没有封条再按默认
    - 按类型跑默认验证：
      - code：有 `tasks.ps1` 就跑 `.\tasks.ps1 test`；没有就跑项目现有测试
-     - ops：先读 `.task/verify.ps1`，按检查名里的 `S<id>` 列出它覆盖了哪些成功信号；没覆盖的 S 不能因为脚本全绿就判 PASS。再跑 `pwsh -File .task/verify.ps1`，必须有 PASS/FAIL 输出；没有 verify.ps1 就算"无法验证"
+     - ops：先读验证入口（封条记录或 `.task/verify.ps1`），按检查名里的 `S<id>` 列出它覆盖了哪些成功信号；没覆盖的 S 不能因为脚本全绿就判 PASS。再跑该入口，必须有 PASS/FAIL 输出；没有可执行入口就算"无法验证"
      - research：核对来源和证据清单
    - 每个行动自己的验证命令也重跑一遍
    - **不信任 EVIDENCE 里的自述**，自己重新跑

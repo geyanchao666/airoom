@@ -260,6 +260,13 @@ Add-Content -LiteralPath $logPath -Value '' -Encoding UTF8
 
 if (-not $NoMemory) {
     Add-Content -LiteralPath $memoryPath -Value "## $stamp · $Stage · $verdict`n$text`n`n" -Encoding UTF8
+    try {
+        # 只保留最近 24000 字符；注入侧本来也只取最近 12000，避免文件无限增长。
+        $memText = [System.IO.File]::ReadAllText($memoryPath, [System.Text.Encoding]::UTF8)
+        if ($memText.Length -gt 24000) {
+            [System.IO.File]::WriteAllText($memoryPath, $memText.Substring($memText.Length - 24000), [System.Text.UTF8Encoding]::new($false))
+        }
+    } catch { }
 }
 
 Write-Host $line

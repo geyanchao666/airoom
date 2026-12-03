@@ -1,6 +1,14 @@
 #requires -Version 7.0
 # 审计脚本共享的小工具；只定义函数，不执行动作。
 
+function Get-PwshExe {
+    $candidate = Join-Path $PSHOME 'pwsh.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    $cmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    throw '找不到 pwsh（需要 PowerShell 7）。'
+}
+
 function Read-Text([string]$path) {
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         return [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)

@@ -54,8 +54,8 @@ $lockPath          = Join-Path $taskMetaDir 'LOOP.lock'
 $auditVerdictPath  = Join-Path $taskMetaDir 'AUDIT_VERDICT.json'
 $auditGatePath     = Join-Path $PSScriptRoot 'auditor\audit_gate.ps1'
 $sealScriptPath    = Join-Path $PSScriptRoot 'auditor\seal_plan.ps1'
-$pwshExe           = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-if (-not $pwshExe) { $pwshExe = Join-Path $PSHOME 'pwsh.exe' }
+$pwshExe           = Join-Path $PSHOME 'pwsh.exe'
+if (-not (Test-Path -LiteralPath $pwshExe -PathType Leaf)) { $pwshExe = (Get-Command pwsh -ErrorAction SilentlyContinue).Source }
 
 if (-not (Test-Path -LiteralPath $taskMetaDir)) { New-Item -ItemType Directory -Path $taskMetaDir | Out-Null }
 if (-not (Test-Path -LiteralPath $rejectedDir)) { New-Item -ItemType Directory -Path $rejectedDir | Out-Null }
@@ -216,7 +216,7 @@ function Get-ProjectFiles([string]$dir) {
     foreach ($item in $items) {
         if ($item.PSIsContainer) {
             if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-            if ($item.Name -in @('.git','node_modules','.venv','venv','env','__pycache__','.pytest_cache','dist','build','.task')) { continue }
+            if ($item.Name -in @('.git','node_modules','.venv','venv','env','__pycache__','.pytest_cache','dist','build','.task','.next','.nuxt','.cache','coverage','target','bin','obj','.gradle','.idea','.vscode')) { continue }
             Get-ProjectFiles $item.FullName
         } else { $item }
     }
@@ -402,6 +402,12 @@ function Write-VerifyResultFile($r) {
 }
 
 # ---------- 独立审计关卡 ----------
+function Invoke-SealCheckRaw {
+    $a = @('-NoProfile', '-File', $sealScriptPath, '-TaskDir', $TaskDir, '-Check')
+    if ($VerifyScript) { $a += @('-VerifyScript', $VerifyScript) }
+    return @(& $pwshExe @a 2>&1)
+}
+
 function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '', [switch]$GoalChangeAcked) {
     if (-not $auditEnabled) {
         Write-Log "审计关卡跳过（$auditDisabledReason）"
@@ -416,6 +422,7 @@ function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '', [
     )
     if ($Reason) { $gateArgs += @('-Reason', $Reason) }
     if ($GoalChangeAcked -and $Stage -eq 'plan_change') { $gateArgs += '-AckGoalChange' }
+    if ($VerifyScript) { $gateArgs += @('-VerifyScript', $VerifyScript) }
     if ($Stage -in @('step','final')) { $gateArgs += '-SkipVerifier' }
     $out = @(& $pwshExe @gateArgs 2>&1)
     $gateCode = $LASTEXITCODE
@@ -732,7 +739,7 @@ if ($SkipAuditGate) {
     exit 2
 } else {
     $auditEnabled = $true
-    $sealRaw = @(& $pwshExe -NoProfile -File $sealScriptPath -TaskDir $TaskDir -Check 2>&1)
+    $sealRaw = @(Invoke-SealCheckRaw)
     if ($LASTEXITCODE -ne 0) {
         Write-Log '计划封条与当前 GOAL/PLAN/验证入口不一致：先审计计划变更。'
         $pc = Invoke-AuditGate 'plan_change' 'run_loop 启动检测到计划变更' 'PLAN/GOAL/验证入口与封条不一致' -GoalChangeAcked:$goalAckForSeal
@@ -745,7 +752,7 @@ if ($SkipAuditGate) {
             Write-Host '计划变更未获审计批准，不能启动；见 .task/AUDIT_VERDICT.json。' -ForegroundColor Red
             exit 2
         }
-        $sealRaw = @(& $pwshExe -NoProfile -File $sealScriptPath -TaskDir $TaskDir -Check 2>&1)
+        $sealRaw = @(Invoke-SealCheckRaw)
         if ($LASTEXITCODE -ne 0) {
             Write-Host '计划变更审计通过，但封条仍未更新；停止。' -ForegroundColor Red
             exit 2

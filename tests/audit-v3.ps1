@@ -484,8 +484,10 @@ $fx = New-Fixture 'manifest-multi'
 New-Item -ItemType Directory -Path (Join-Path $fx.Proj 'src\__tests__') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $fx.Proj 'svc') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $fx.Proj 'Tests') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $fx.Proj '.next') -Force | Out-Null
 'export const x = 1' | Set-Content -LiteralPath (Join-Path $fx.Proj 'src\app.js') -Encoding UTF8
 'export const x = 1' | Set-Content -LiteralPath (Join-Path $fx.Proj 'src\__tests__\foo.spec.ts') -Encoding UTF8
+'export const y = 1' | Set-Content -LiteralPath (Join-Path $fx.Proj '.next\test_page.spec.ts') -Encoding UTF8
 'package svc' | Set-Content -LiteralPath (Join-Path $fx.Proj 'svc\foo_test.go') -Encoding UTF8
 'class FooTests {}' | Set-Content -LiteralPath (Join-Path $fx.Proj 'Tests\FooTests.cs') -Encoding UTF8
 'module.exports = {}' | Set-Content -LiteralPath (Join-Path $fx.Proj 'jest.config.js') -Encoding UTF8
@@ -498,6 +500,7 @@ Check 'L25 Go 测试纳入' $vm.ContainsKey('svc/foo_test.go')
 Check 'L25 C# 测试纳入' $vm.ContainsKey('Tests/FooTests.cs')
 Check 'L25 jest 配置纳入' $vm.ContainsKey('jest.config.js')
 Check 'L25 普通源码不纳入' (-not $vm.ContainsKey('src/app.js'))
+Check 'L25 构建目录不纳入' (-not $vm.ContainsKey('.next/test_page.spec.ts'))
 Add-Content -LiteralPath (Join-Path $fx.Proj 'src\__tests__\foo.spec.ts') -Value '// changed' -Encoding UTF8
 $r = Run-Loop $fx
 Check 'L25 改 JS 测试 exit 2' ($r.Code -eq 2) "code=$($r.Code)"
@@ -575,6 +578,51 @@ $r = Run-Loop $fx -maxRounds 1
 Check 'L31 CHANGES 被拦住 exit 2' ($r.Code -eq 2) "code=$($r.Code) out=$($r.Output)"
 Check 'L31 输出含审计原因' (($r.Output -match '审计员要求修改') -or ($r.Output -match 'audit_reason_begin')) "out=$($r.Output)"
 Check 'L31 原因含 GOAL/CHANGES' (($r.Output -match 'GOAL: fake') -or ($r.Output -match 'CHANGES:')) "out=$($r.Output)"
+
+Write-Host '--- L32 自定义验证入口贯穿封条/审计包 ---'
+$fx = New-AuditFixture 'custom-verify'
+Remove-Item -LiteralPath (Join-Path $fx.Proj '.task\verify.ps1') -Force
+'exit 0' | Set-Content -LiteralPath (Join-Path $fx.Proj 'check.ps1') -Encoding UTF8
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '自定义验证入口', '-VerifyScript', 'check.ps1')
+Check 'L32 计划封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+$sealPath = Join-Path $fx.Proj '.task\PLAN_SEAL.json'
+$seal = if (Test-Path -LiteralPath $sealPath) { Get-Content -LiteralPath $sealPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+Check 'L32 封条记录自定入口' ($null -ne $seal -and [string]$seal.verifyPath -eq 'check.ps1') "seal=$($seal | ConvertTo-Json -Compress)"
+$r = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', '自定义验证入口', '-VerifyScript', 'check.ps1')
+Check 'L32 step 不误判计划变更' (($r.Code -eq 0) -and ($r.Output -notmatch 'blocked_plan_seal')) "code=$($r.Code) out=$($r.Output)"
+$pack = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\AUDIT_PACK.md') -Raw -Encoding UTF8
+Check 'L32 审计包记录自定入口' ($pack -match '验证入口：check\.ps1') "pack=$pack"
+
+Write-Host '--- L33 封条检查不依赖 lint ---'
+$fx = New-SealFixture 'check-no-lint'
+$r = Invoke-Seal $fx
+Check 'L33 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+$sealDir = Join-Path $fx.Root 'sealcheck'
+New-Item -ItemType Directory -Path $sealDir -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $auditorDir 'seal_plan.ps1') -Destination $sealDir
+Copy-Item -LiteralPath (Join-Path $auditorDir 'common.ps1') -Destination $sealDir
+$out = & pwsh -NoProfile -File (Join-Path $sealDir 'seal_plan.ps1') -TaskDir $fx.Proj -Check 2>&1
+$code = $LASTEXITCODE
+$checkOut = ($out | Out-String)
+Check 'L33 无 lint 也能检查 exit 0' ($code -eq 0) "code=$code out=$checkOut"
+Check 'L33 status=ok' ($checkOut -match 'status=ok') "out=$checkOut"
+
+Write-Host '--- L34 审计记忆有上限 ---'
+$fx = New-AuditFixture 'memory-cap'
+$memPath = Join-Path $fx.Proj '.task\AUDIT_MEMORY.md'
+[System.IO.File]::WriteAllText($memPath, ('旧记忆 ' * 10000), [System.Text.UTF8Encoding]::new($false))
+$packPath = Join-Path $fx.Proj '.task\AUDIT_PACK.md'
+'fake pack' | Set-Content -LiteralPath $packPath -Encoding UTF8
+$oldPath = $env:PATH
+$env:PATH = (Join-Path $fx.Root 'bin') + ';' + $oldPath
+try {
+    $out = & pwsh -NoProfile -File (Join-Path $auditorDir 'audit_once.ps1') -TaskDir $fx.Proj -Stage step -PackPath $packPath -CharterPath (Join-Path $auditorDir 'AUDITOR_CHARTER.md') -MaxBudgetUsd 0 2>&1
+    $code = $LASTEXITCODE
+} finally { $env:PATH = $oldPath }
+$memText = [System.IO.File]::ReadAllText($memPath, [System.Text.Encoding]::UTF8)
+Check 'L34 审计 exit 0' ($code -eq 0) "code=$code out=$($out | Out-String)"
+Check 'L34 记忆不超过 24000' ($memText.Length -le 24000) "len=$($memText.Length)"
+Check 'L34 保留最新审计内容' ($memText -match 'VERDICT: PASS') "len=$($memText.Length)"
 
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }

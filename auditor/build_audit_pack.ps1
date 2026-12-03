@@ -239,7 +239,7 @@ if (-not $isGit) {
     $recent = @(Get-ChildItem -LiteralPath $root -File -Recurse -Depth 5 -ErrorAction SilentlyContinue |
         Where-Object {
             $_.LastWriteTime -gt (Get-Date).AddHours(-24) -and
-            $_.FullName -notmatch '[\\/](\.git|\.task|node_modules|\.venv|venv|env|__pycache__|\.pytest_cache|dist|build)[\\/]'
+            $_.FullName -notmatch '[\\/](\.git|\.task|node_modules|\.venv|venv|env|__pycache__|\.pytest_cache|dist|build|\.next|\.nuxt|\.cache|coverage|target|bin|obj|\.gradle|\.idea|\.vscode)[\\/]'
         } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 25)
     if ($recent.Count -eq 0) {
@@ -298,8 +298,7 @@ $lintPath = Join-Path $PSScriptRoot 'lint_task.ps1'
 $lintOut = ''
 $lintExit = 0
 if (Test-Path -LiteralPath $lintPath -PathType Leaf) {
-    $pwshExe = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-    if (-not $pwshExe) { $pwshExe = (Get-Command powershell -ErrorAction Stop).Source }
+    $pwshExe = Get-PwshExe
     $lintRaw = & $pwshExe -NoProfile -File $lintPath -TaskDir $root -Stage $Stage 2>&1
     $lintExit = $LASTEXITCODE
     $lintOut = (@($lintRaw) | Out-String).TrimEnd()

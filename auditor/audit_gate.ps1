@@ -60,10 +60,7 @@ foreach ($p in @($buildScript, $auditScript, $sealScript)) {
     }
 }
 
-$pwshExe = Join-Path $PSHOME 'pwsh.exe'
-if (-not (Test-Path -LiteralPath $pwshExe -PathType Leaf)) {
-    $pwshExe = (Get-Command pwsh -ErrorAction Stop).Source
-}
+$pwshExe = Get-PwshExe
 
 function Write-GateLog([string]$line) {
     Add-Content -LiteralPath $gateLogPath -Value ("[" + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + "] " + $line) -Encoding UTF8
@@ -81,7 +78,9 @@ function Write-AuditReason([string]$text) {
 }
 
 function Invoke-SealCheck {
-    $raw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Check 2>&1
+    $a = @('-NoProfile', '-File', $sealScript, '-TaskDir', $root, '-Check')
+    if ($VerifyScript) { $a += @('-VerifyScript', $VerifyScript) }
+    $raw = & $pwshExe @a 2>&1
     return [pscustomobject]@{
         Exit = $LASTEXITCODE
         Out  = ((@($raw) | Out-String).TrimEnd())
@@ -163,13 +162,23 @@ if ($Stage -in @('step','final')) {
         Write-Output "verifier_skipped=1 verifier_exit_from_file=$verifierExit source=.task/VERIFY_RESULT.txt"
     } else {
         if (-not $verifierCmd) {
-            if (Test-Path -LiteralPath (Join-Path $meta 'verify.ps1') -PathType Leaf) {
+            if ($VerifyScript) {
+                $cand = if ([System.IO.Path]::IsPathRooted($VerifyScript)) { $VerifyScript } else { Join-Path $root $VerifyScript }
+                if (Test-Path -LiteralPath $cand -PathType Leaf) {
+                    $verifierCmd = 'pwsh -NoProfile -File "' + $cand + '"'
+                } else {
+                    Write-Output 'gate_status=error'
+                    Write-Output "指定的验证脚本不存在：$cand"
+                    Write-GateLog "stage=$Stage error_no_verifier"
+                    exit 4
+                }
+            } elseif (Test-Path -LiteralPath (Join-Path $meta 'verify.ps1') -PathType Leaf) {
                 $verifierCmd = 'pwsh -NoProfile -File .task/verify.ps1'
             } elseif (Test-Path -LiteralPath (Join-Path $root 'tasks.ps1') -PathType Leaf) {
                 $verifierCmd = 'pwsh -NoProfile -File .\tasks.ps1 test'
             } else {
                 Write-Output 'gate_status=error'
-                Write-Output '找不到外部验证入口：补 .task/verify.ps1 或 tasks.ps1，或用 -VerifierCommand 指定。'
+                Write-Output '找不到外部验证入口：补 .task/verify.ps1 或 tasks.ps1，或用 -VerifierCommand / -VerifyScript 指定。'
                 Write-GateLog "stage=$Stage error_no_verifier"
                 exit 4
             }
@@ -194,7 +203,9 @@ if ($Stage -in @('step','final')) {
 }
 
 # ---------- 生成审计包 ----------
-$buildRaw = & $pwshExe -NoProfile -File $buildScript -TaskDir $root -Stage $Stage -StageNote $StageNote 2>&1
+$buildArgs = @('-NoProfile', '-File', $buildScript, '-TaskDir', $root, '-Stage', $Stage, '-StageNote', $StageNote)
+if ($VerifyScript) { $buildArgs += @('-VerifyScript', $VerifyScript) }
+$buildRaw = & $pwshExe @buildArgs 2>&1
 $buildExit = $LASTEXITCODE
 $buildOut = (@($buildRaw) | Out-String).TrimEnd()
 Write-Output $buildOut

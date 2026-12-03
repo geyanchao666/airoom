@@ -72,14 +72,18 @@ description: 把中大型任务变成目标工作台（GOAL + STATE + PLAN + EVI
 
 ## 2. 用户确认后：清旧状态
 
-如果 `.task/` 已存在，先清理旧状态。**只在新任务或重新规划时做**；同一个任务只想改计划，直接改 PLAN，不要清 GOAL。
+如果 `.task/` 已存在，先把旧状态整体移到 `.task/rejected/<yyyyMMdd-HHmmss>/`。**只在新任务或重新规划时做**；同一个任务只想改计划，直接改 PLAN，不要清 GOAL。
 
-1. 把 `.task/EVIDENCE.md`（或旧的 `DONE.md`）备份到 `.task/rejected/EVIDENCE.<yyyyMMdd-HHmmss>.md`
-2. 删除 `.task/baseline/`、`.task/BLOCKED`、`.task/TEST_CHANGED.json`、`.task/BASELINE_SEEN`、`.task/BASELINE_TAMPERED`、`.task/BASE`
-3. 把旧的 `GOAL.md`、`STATE.md`、`PLAN.md`、`HANDOFF.md`、`REPLAN.md`、`SPEC.md`、`FINDINGS.md`、`verify.ps1` 备份到 `.task/rejected/` 后删除
-4. 把 `.task/LOOP.log` 备份到 `.task/rejected/LOOP.<yyyyMMdd-HHmmss>.log` 后删除
+1. 若 `.task/LOOP.lock` 存在：可能有循环在跑，停止并让用户先处理；不要删锁。
+2. 建备份目录 `.task/rejected/<yyyyMMdd-HHmmss>/`。
+3. 把下面这些**存在**的文件/目录移进去（不要动别的）：
+   - 旧工作台：`GOAL.md`、`STATE.md`、`PLAN.md`、`EVIDENCE.md`、`DONE.md`、`HANDOFF.md`、`REPLAN.md`、`SPEC.md`、`FINDINGS.md`、`verify.ps1`、`BASE`、`baseline/`
+   - 旧循环/门禁：`loop-state.json`、`LOOP.log`、`BLOCKED`、`GOAL_CHANGED`、`VERIFY_CHANGED.json`、`TEST_CHANGED.json`、`BASELINE_SEEN`、`BASELINE_TAMPERED`
+   - 旧封条/审计：`PLAN_SEAL.json`、`PLAN_CHANGE.json`、`STAGE.json`、`AUDIT_*`、`GATE.log`、`VERIFY_RESULT.txt`
+   - 旧工具日志：`TOOL_LOG.jsonl`
+4. `.task/rejected/` 里已有的旧备份不要动。
 
-不清理的后果：旧 GOAL/PLAN/EVIDENCE 会和新任务混在一起；循环会把旧 GOAL 当成当前目标，或把新文件当篡改。
+不清理的后果：旧封条会让新任务被误判成 GOAL/计划变更；旧 `AUDIT_STOP`/`AUDIT_CYCLES`/`AUDIT_MEMORY` 会直接拦住或污染新任务。
 
 ## 3. 写 `.task/GOAL.md`（目标契约）
 
@@ -217,7 +221,7 @@ if ($fail -gt 0) { exit 1 }
 验证脚本是模型写的；哈希只防篡改，不防它一开始就太弱。封计划前做一次负向对照（不是业务改动，改动必须可恢复）：
 
 1. 故意改坏一个已知行为，跑验证入口，必须变红（exit 非 0 / FAIL）；仍然全绿就是验证器太弱，先补验证，不要封计划。
-2. 恢复后必须重新变绿；两次命令和输出摘要写进 EVIDENCE。
+2. 恢复后必须重新变绿；两次命令和输出摘要写进 EVIDENCE（第 6 节建好模板后）。
 3. 无法安全注入失败时，在 STATE/EVIDENCE 记录原因和风险，并告诉用户。
 
 优先在临时副本里做；不要动用户已有的未提交改动，也不要改测试断言来“通过”自检。
@@ -273,13 +277,15 @@ if ($fail -gt 0) { exit 1 }
 
 用户确认计划后，先跑独立计划审计并封存计划，再开始执行。不要跳过。
 
-1. 确认外部验证入口存在：项目根有 `tasks.ps1`，或 `.task/verify.ps1`。没有就先补；没有验证入口不能封计划。
+1. 确认外部验证入口存在：项目根有 `tasks.ps1`，或 `.task/verify.ps1`；用自定义入口时把路径记进 GOAL 的「约束」。没有验证入口不能封计划。
 2. 中大型/关键任务：先完成 5.2 的验证器负向对照，把结果写进 EVIDENCE。
 3. 运行（`-ApprovePlan` 只能在用户明确确认计划后使用）：
 
    ```powershell
    pwsh -NoProfile -File $env:USERPROFILE\.claude\workflow\auditor\audit_gate.ps1 -TaskDir <项目根> -Stage plan -ApprovePlan -StageNote "用户已确认计划，准备执行 A1"
    ```
+
+   用了自定义验证入口的，追加 `-VerifyScript <相对项目根的路径>`；封条、审计包和 step 都按它核对。
 
 4. 按结果处理：
    - `gate_status=pass`：计划已写入 `.task/PLAN_SEAL.json`，可以进入 `/step`。

@@ -28,7 +28,7 @@ run_loop.ps1          无人值守循环
 install.ps1           部署 /task /step /review 并自检
 commands/             三个命令的源文件
 auditor/              审计门、计划封条、审计包、审计员章程
-tests/audit-v3.ps1    108 项回归检查
+tests/audit-v3.ps1    119 项回归检查
 ```
 
 中任务：
@@ -97,6 +97,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 - **计划变更**：GOAL/PLAN/验证入口与封条不一致时，先跑 `plan_change` 审计；`PASS` 后由审计员重新封存。GOAL 本身变了还需要用户确认并加 `-AckGoalChange`，审计员不能单独重封。
 - 审计员是独立审计会话：只读、同模型；同一任务固定 session（首轮 `--session-id`，之后 `--resume`），旧消息不改、只追加以命中前缀缓存，每 20 个阶段滚动一次。按 `auditor/AUDITOR_CHARTER.md` 裁决 `PASS/CHANGES/STOP`。`STOP` 会写 `.task/AUDIT_STOP`、响提示音并弹消息，循环之后拒绝启动。
 - `-RequireAuditGate` 强制要求先封计划；`-SkipAuditGate` 显式关闭。
+- 自定义验证入口用 `-VerifyScript <路径>`：计划门封存、`seal -Check`、审计包和 `run_loop` 都会按同一入口核对；不传则按 `.task/verify.ps1` / `tasks.ps1`。
 
 验证清单包括：`tasks.ps1`、`.task/verify.ps1`（或 `-VerifyScript` 指定的脚本）、`tests/` / `test/` / `__tests__/` 下的文件，以及常见测试命名（Python、JS/TS、Go、Ruby、C#/Java/Kotlin/PHP、Pester）和常见测试配置（pytest、jest/vitest/playwright/cypress、mocha、PHPUnit、Karma）。
 
@@ -180,7 +181,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 - 最终审查和审计员都是同一个模型；关键交付建议用更强的模型跑 `/review`。
 - 审计员只读、看审计包，不是沙箱，也可能判错；它拦的是目标漂移/无意义工作/路径走不通，不替代外部验证和你的验收。
 - 审计拦住任务时（CHANGES/STOP），gate 会直接打印 `audit_reason` 段（GOAL/INFO/PATH/CHANGES/USER）；PASS 不打印，保持安静。
-- 审计包只带 `git diff --stat` 和验证入口哈希，不带代码 diff 正文；审计员可用只读工具自己抽查，但默认最多 3 次工具调用，审的是目标/证据/路径一致性，不是实现质量。
+- 审计包带宿主事实（验证输出、文件/验证入口哈希、git 变更清单、loop-state）和 T2 叙述，不带代码 diff 正文；审计员可用只读工具自己抽查，但默认最多 3 次工具调用，审的是目标/证据/路径一致性，不是实现质量。
 - 长任务的 EVIDENCE 只追加不压缩，轮次多时上下文和成本会线性上涨；审计记忆只注入最近 12000 字符。
 - 验证清单按目录（`tests/`、`test/`、`__tests__/`）和常见命名/配置识别测试；自定义命名的测试文件仍可能漏掉，不会触发 `VERIFY_CHANGED`。
 - 审计复用同一会话以命中缓存；`AUDIT_SESSION.json` 记录 session id 和阶段数，超过 20 个阶段自动滚动；想强制新鲜可删该文件或用 `-FreshSession`。`AUDIT_MEMORY.md` 仍会累积，供滚动后注入（上限 12000 字符）。
@@ -210,7 +211,7 @@ pwsh -NoProfile -File .\tests\audit-v3.ps1
 pwsh -NoProfile -File .\tests\audit-v3.ps1 -LoopPath .\run_loop.ps1
 ```
 
-108 项行为检查，全部用假的 `claude.ps1`，不调用真实模型，不碰真实项目；每个用例在 `%TEMP%\auditv3-*` 下建临时项目，跑完不自动删除。覆盖正常闭环、GOAL/验证变更门、最终审查、BLOCKED、GOAL_CHANGE、无效 S、证据重写、脏工作区、C 类风险、计划变更、`tasks.ps1` 模式、非 Python 测试发现、并发锁、审计裁决 fail-open、lint fail-open、GOAL 重封需 ack，以及审计门（封存、无封条拦截、plan_change 重封、连续 CHANGES 升级 STOP、STOP 写 USER 段、CHANGES/STOP 打印原因、PASS 不打印原因）和封条勾选归一化；有失败时退出码 1。
+119 项行为检查，全部用假的 `claude.ps1`，不调用真实模型，不碰真实项目；每个用例在 `%TEMP%\auditv3-*` 下建临时项目，跑完不自动删除。覆盖正常闭环、GOAL/验证变更门、最终审查、BLOCKED、GOAL_CHANGE、无效 S、证据重写、脏工作区、C 类风险、计划变更、`tasks.ps1` 模式、非 Python 测试发现、构建目录排除、并发锁、审计裁决 fail-open、lint fail-open、GOAL 重封需 ack，以及审计门（封存、自定义验证入口贯穿、封条检查不跑 lint、无封条拦截、plan_change 重封、连续 CHANGES 升级 STOP、STOP 写 USER 段、CHANGES/STOP 打印原因、PASS 不打印原因）、审计记忆上限和封条勾选归一化；有失败时退出码 1。
 
 当前仓库只保留 v3，回归测试不依赖仓库外的任何文件。
 
@@ -230,4 +231,4 @@ pwsh -NoProfile -File .\tests\audit-v3.ps1 -LoopPath .\run_loop.ps1
 - `install.ps1`：一键部署命令并自检
 - `commands/task.md`、`commands/step.md`、`commands/review.md`：三个命令的完整规则
 - `auditor/AUDITOR_CHARTER.md`：审计员章程
-- `tests/audit-v3.ps1`：108 项回归检查
+- `tests/audit-v3.ps1`：119 项回归检查

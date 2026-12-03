@@ -62,43 +62,10 @@ $current = [ordered]@{
     verifyPath = $verifyRel
 }
 
-# 先跑静态检查；有硬错误就不封
 $lintOut = ''
 $lintErrors = 0
 $lintWarnings = 0
 $lintExit = 0
-if (Test-Path -LiteralPath $lintPath -PathType Leaf) {
-    $pwshExe = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-    if (-not $pwshExe) { $pwshExe = (Get-Command powershell -ErrorAction Stop).Source }
-    $lintRaw = & $pwshExe -NoProfile -File $lintPath -TaskDir $root -Stage plan 2>&1
-    $lintExit = $LASTEXITCODE
-    $lintOut = (@($lintRaw) | Out-String).TrimEnd()
-    $em = [regex]::Matches($lintOut, '(?m)^LINT_ERRORS:\s*(\d+)')
-    if ($em.Count -gt 0) { $lintErrors = [int]$em[$em.Count - 1].Groups[1].Value }
-    $wm = [regex]::Matches($lintOut, '(?m)^LINT_WARNINGS:\s*(\d+)')
-    if ($wm.Count -gt 0) { $lintWarnings = [int]$wm[$wm.Count - 1].Groups[1].Value }
-} else {
-    Write-Output 'status=no_lint'
-    Write-Output '找不到 lint_task.ps1，拒绝封计划。'
-    exit 2
-}
-
-if ($lintExit -ne 0) {
-    Write-Output 'status=lint_failed'
-    Write-Output "lint_exit=$lintExit"
-    Write-Output 'lint 脚本异常退出，拒绝封存。lint 输出：'
-    Write-Output $lintOut
-    exit 2
-}
-
-if ($lintErrors -gt 0) {
-    Write-Output 'status=lint_failed'
-    Write-Output "lint_errors=$lintErrors"
-    Write-Output "lint_warnings=$lintWarnings"
-    Write-Output '计划有硬错误，拒绝封存。lint 输出：'
-    Write-Output $lintOut
-    exit 2
-}
 
 $old = Read-SealFile $sealPath
 
@@ -126,6 +93,39 @@ if ($Check) {
     Write-Output "old_goal=$(Short-Hash ([string](Get-Value $old 'goalSha256'))) new_goal=$(Short-Hash $goalHash)"
     Write-Output "old_plan=$(Short-Hash ([string](Get-Value $old 'planSha256'))) new_plan=$(Short-Hash $planHash)"
     Write-Output "old_verify=$(Short-Hash ([string](Get-Value $old 'verifySha256'))) new_verify=$(Short-Hash $verifyHash)"
+    exit 2
+}
+
+# 只在真正封存时跑静态检查；-Check 只比对哈希，避免每个阶段重复 lint。
+if (Test-Path -LiteralPath $lintPath -PathType Leaf) {
+    $pwshExe = Get-PwshExe
+    $lintRaw = & $pwshExe -NoProfile -File $lintPath -TaskDir $root -Stage plan 2>&1
+    $lintExit = $LASTEXITCODE
+    $lintOut = (@($lintRaw) | Out-String).TrimEnd()
+    $em = [regex]::Matches($lintOut, '(?m)^LINT_ERRORS:\s*(\d+)')
+    if ($em.Count -gt 0) { $lintErrors = [int]$em[$em.Count - 1].Groups[1].Value }
+    $wm = [regex]::Matches($lintOut, '(?m)^LINT_WARNINGS:\s*(\d+)')
+    if ($wm.Count -gt 0) { $lintWarnings = [int]$wm[$wm.Count - 1].Groups[1].Value }
+} else {
+    Write-Output 'status=no_lint'
+    Write-Output '找不到 lint_task.ps1，拒绝封计划。'
+    exit 2
+}
+
+if ($lintExit -ne 0) {
+    Write-Output 'status=lint_failed'
+    Write-Output "lint_exit=$lintExit"
+    Write-Output 'lint 脚本异常退出，拒绝封存。lint 输出：'
+    Write-Output $lintOut
+    exit 2
+}
+
+if ($lintErrors -gt 0) {
+    Write-Output 'status=lint_failed'
+    Write-Output "lint_errors=$lintErrors"
+    Write-Output "lint_warnings=$lintWarnings"
+    Write-Output '计划有硬错误，拒绝封存。lint 输出：'
+    Write-Output $lintOut
     exit 2
 }
 

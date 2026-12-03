@@ -7,6 +7,7 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
 ## 0. 前置：计划封条
 
 - 先跑 `pwsh -NoProfile -File $env:USERPROFILE\.claude\workflow\auditor\seal_plan.ps1 -TaskDir <项目根> -Check`
+- 任务用自定义验证入口的，本节 `-Check`、`plan_change` 和 7.5 的 `audit_gate` 都要加 `-VerifyScript <路径>`。
 - `status=ok`：计划未变，继续。
 - `status=changed`：PLAN/GOAL/验证入口变了。不要直接执行；先跑
   `audit_gate.ps1 -TaskDir <项目根> -Stage plan_change -Reason "<改了什么、为什么>"`，
@@ -66,6 +67,7 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
      ```powershell
      pwsh -NoProfile -File $env:USERPROFILE\.claude\workflow\auditor\audit_gate.ps1 -TaskDir <项目根> -Stage step -StageNote "A1 完成：<一句话>" -VerifierCommand "<本行动验证命令>"
      ```
+   - 用了自定义验证入口的，追加 `-VerifyScript <路径>`；否则审计包会按默认入口找。
    - `gate_status=pass`：继续第 8 步。
    - `gate_status=changes`：先看输出里的 `audit_reason` 段，用一句人话把原因告诉用户；再读 `.task/AUDIT_VERDICT.json`，只修审计指出的问题；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
    - `gate_status=stop`：停止，把输出里的 `audit_reason` / `AUDIT_VERDICT.json` 的 `USER:` 段用大白话转告用户，不要继续。
