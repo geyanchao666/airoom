@@ -10,7 +10,8 @@ param(
     [switch]$Approve,
     [string]$ApprovedBy = 'user',
     [string]$Reason = '',
-    [string]$VerifyScript = ''
+    [string]$VerifyScript = '',
+    [switch]$AckGoalChange
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +83,14 @@ if (Test-Path -LiteralPath $lintPath -PathType Leaf) {
     exit 2
 }
 
+if ($lintExit -ne 0) {
+    Write-Output 'status=lint_failed'
+    Write-Output "lint_exit=$lintExit"
+    Write-Output 'lint 脚本异常退出，拒绝封存。lint 输出：'
+    Write-Output $lintOut
+    exit 2
+}
+
 if ($lintErrors -gt 0) {
     Write-Output 'status=lint_failed'
     Write-Output "lint_errors=$lintErrors"
@@ -121,6 +130,14 @@ if ($Check) {
     Write-Output "old_goal=$(Short-Hash ([string](Get-Value $old 'goalSha256'))) new_goal=$(Short-Hash $goalHash)"
     Write-Output "old_plan=$(Short-Hash ([string](Get-Value $old 'planSha256'))) new_plan=$(Short-Hash $planHash)"
     Write-Output "old_verify=$(Short-Hash ([string](Get-Value $old 'verifySha256'))) new_verify=$(Short-Hash $verifyHash)"
+    exit 2
+}
+
+$goalChanged = $false
+if ($old) { $goalChanged = ([string](Get-Value $old 'goalSha256') -ne $goalHash) }
+if ($goalChanged -and $Approve -and -not $AckGoalChange) {
+    Write-Output 'status=goal_changed_requires_user'
+    Write-Output 'GOAL 已变化：审计通过不能直接重封；用户确认后加 -AckGoalChange。'
     exit 2
 }
 

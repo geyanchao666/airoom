@@ -14,6 +14,7 @@ param(
     [string]$VerifyScript = '',
     [string]$Reason = '',
     [switch]$ApprovePlan,
+    [switch]$AckGoalChange,
     [switch]$NoMemory,
     [switch]$FreshSession,
     [int]$MaxTurns = 6,
@@ -32,10 +33,12 @@ $planPath = Join-Path $meta 'PLAN.md'
 $statePath = Join-Path $meta 'STATE.md'
 $evidencePath = Join-Path $meta 'EVIDENCE.md'
 $packPath = Join-Path $meta 'AUDIT_PACK.md'
+$sealPath = Join-Path $meta 'PLAN_SEAL.json'
 $stagePath = Join-Path $meta 'STAGE.json'
 $cyclesPath = Join-Path $meta 'AUDIT_CYCLES.json'
 $stopPath = Join-Path $meta 'AUDIT_STOP'
 $verifyResultPath = Join-Path $meta 'VERIFY_RESULT.txt'
+$verdictPath = Join-Path $meta 'AUDIT_VERDICT.json'
 $gateLogPath = Join-Path $meta 'GATE.log'
 
 foreach ($p in @($goalPath, $planPath, $statePath, $evidencePath)) {
@@ -103,6 +106,20 @@ if ($Stage -eq 'plan_change') {
         Write-Output $sealOut
         Write-Output '计划从未封存：先走 -Stage plan。'
         Write-GateLog "stage=$Stage blocked_plan_seal_missing"
+        exit 4
+    }
+}
+
+if ($Stage -in @('plan','plan_change') -and -not $AckGoalChange -and (Test-Path -LiteralPath $sealPath -PathType Leaf)) {
+    $sealedGoal = ''
+    try {
+        $sealObj = Get-Content -LiteralPath $sealPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+        $sealedGoal = [string](Get-Value $sealObj 'goalSha256')
+    } catch { }
+    if ($sealedGoal -and $sealedGoal -ne (Get-Sha $goalPath)) {
+        Write-Output 'gate_status=blocked_goal_change'
+        Write-Output 'GOAL 已变化：需要用户确认后加 -AckGoalChange，才允许审计与重封。'
+        Write-GateLog "stage=$Stage blocked_goal_change"
         exit 4
     }
 }
@@ -181,6 +198,10 @@ $auditArgs = @(
 if ($NoMemory) { $auditArgs += '-NoMemory' }
 if ($FreshSession) { $auditArgs += '-FreshSession' }
 
+if (Test-Path -LiteralPath $verdictPath -PathType Leaf) {
+    Remove-Item -LiteralPath $verdictPath -Force
+}
+
 $auditExit = 0
 try {
     & $pwshExe @auditArgs
@@ -190,22 +211,16 @@ try {
     Write-Output "审计进程异常：$($_.Exception.Message)"
 }
 
-$verdict = 'CHANGES'
-if ($auditExit -eq 0) { $verdict = 'PASS' }
-elseif ($auditExit -eq 3) { $verdict = 'STOP' }
-elseif ($auditExit -eq 2) { $verdict = 'CHANGES' }
-else { $verdict = 'CHANGES' }
-
-$verdictPath = Join-Path $meta 'AUDIT_VERDICT.json'
 $auditText = ''
+$fileVerdict = ''
 if (Test-Path -LiteralPath $verdictPath -PathType Leaf) {
     try {
         $av = Get-Content -LiteralPath $verdictPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
-        $v = [string](Get-Value $av 'verdict')
-        if ($v -in @('PASS','CHANGES','STOP')) { $verdict = $v }
+        $fileVerdict = [string](Get-Value $av 'verdict')
         $auditText = [string](Get-Value $av 'text')
     } catch { }
 }
+$verdict = Merge-AuditVerdict $auditExit $fileVerdict
 
 # ---------- CHANGES 次数限制 ----------
 $cycles = @{}
@@ -236,7 +251,9 @@ $cycles[$Stage] = [ordered]@{
 # ---------- PASS 后封存计划 ----------
 $sealAfter = ''
 if ($verdict -eq 'PASS' -and $Stage -eq 'plan' -and $ApprovePlan) {
-    $sealRaw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Approve -ApprovedBy user -VerifyScript $VerifyScript 2>&1
+    $sealArgs = @('-NoProfile', '-File', $sealScript, '-TaskDir', $root, '-Approve', '-ApprovedBy', 'user', '-VerifyScript', $VerifyScript)
+    if ($AckGoalChange) { $sealArgs += '-AckGoalChange' }
+    $sealRaw = & $pwshExe @sealArgs 2>&1
     $sealAfter = (@($sealRaw) | Out-String).TrimEnd()
     Write-Output $sealAfter
     if ($LASTEXITCODE -ne 0) {
@@ -247,7 +264,9 @@ if ($verdict -eq 'PASS' -and $Stage -eq 'plan' -and $ApprovePlan) {
     $sealed = $true
 }
 if ($verdict -eq 'PASS' -and $Stage -eq 'plan_change') {
-    $sealRaw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Approve -ApprovedBy auditor -Reason $Reason -VerifyScript $VerifyScript 2>&1
+    $sealArgs = @('-NoProfile', '-File', $sealScript, '-TaskDir', $root, '-Approve', '-ApprovedBy', 'auditor', '-Reason', $Reason, '-VerifyScript', $VerifyScript)
+    if ($AckGoalChange) { $sealArgs += '-AckGoalChange' }
+    $sealRaw = & $pwshExe @sealArgs 2>&1
     $sealAfter = (@($sealRaw) | Out-String).TrimEnd()
     Write-Output $sealAfter
     if ($LASTEXITCODE -ne 0) {

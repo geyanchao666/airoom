@@ -35,6 +35,18 @@ function Get-PlanHash([string]$path) {
     return ''
 }
 
+function Merge-AuditVerdict([int]$exitCode, [string]$fileVerdict) {
+    # 退出码是硬信号：非 0 退出永远不能靠裁决文件升级成 PASS。
+    $v = 'CHANGES'
+    if ($exitCode -eq 0) { $v = 'PASS' }
+    elseif ($exitCode -eq 3) { $v = 'STOP' }
+    $fv = ''
+    if ($fileVerdict) { $fv = $fileVerdict.Trim().ToUpperInvariant() }
+    if ($fv -in @('CHANGES','STOP')) { return $fv }
+    if ($fv -eq 'PASS' -and $exitCode -eq 0) { return 'PASS' }
+    return $v
+}
+
 function Short-Hash([string]$h) {
     if (-not $h) { return '(空)' }
     if ($h.Length -gt 8) { return $h.Substring(0, 8) + '…' }

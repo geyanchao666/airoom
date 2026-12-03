@@ -177,10 +177,13 @@ function New-SealFixture([string]$name) {
     return [pscustomobject]@{ Root = $fx.Root; Proj = $proj }
 }
 
-function Invoke-Seal($fx, [switch]$Check) {
+function Invoke-Seal($fx, [switch]$Check, [switch]$AckGoalChange) {
     $sealScript = Join-Path $auditorDir 'seal_plan.ps1'
     $a = @('-NoProfile', '-File', $sealScript, '-TaskDir', $fx.Proj)
-    if ($Check) { $a += '-Check' } else { $a += @('-Approve', '-ApprovedBy', 'test') }
+    if ($Check) { $a += '-Check' } else {
+        $a += @('-Approve', '-ApprovedBy', 'test')
+        if ($AckGoalChange) { $a += '-AckGoalChange' }
+    }
     $out = & pwsh @a 2>&1
     return [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($out | Out-String) }
 }
@@ -484,6 +487,52 @@ $fx2 = New-Fixture 'lock-stale'
 $r = Run-Loop $fx2
 Check 'L26 陈旧锁可恢复 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
 Check 'L26 运行后释放锁' (-not (Test-Path -LiteralPath (Join-Path $fx2.Proj '.task\LOOP.lock')))
+
+Write-Host '--- L27 旧 PASS 裁决不能洗白非 0 退出 ---'
+. (Join-Path $auditorDir 'common.ps1')
+Check 'L27 非0退出+PASS文件仍 CHANGES' ((Merge-AuditVerdict 1 'PASS') -eq 'CHANGES')
+Check 'L27 0退出+PASS文件 PASS' ((Merge-AuditVerdict 0 'PASS') -eq 'PASS')
+Check 'L27 STOP退出+PASS文件 STOP' ((Merge-AuditVerdict 3 'PASS') -eq 'STOP')
+Check 'L27 2退出+CHANGES文件 CHANGES' ((Merge-AuditVerdict 2 'CHANGES') -eq 'CHANGES')
+Check 'L27 4退出+空文件 CHANGES' ((Merge-AuditVerdict 4 '') -eq 'CHANGES')
+
+Write-Host '--- L28 lint 异常退出拒绝封存 ---'
+$fx = New-SealFixture 'lint-crash'
+$sealDir = Join-Path $fx.Root 'sealcopy'
+New-Item -ItemType Directory -Path $sealDir -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $auditorDir 'seal_plan.ps1') -Destination $sealDir
+Copy-Item -LiteralPath (Join-Path $auditorDir 'common.ps1') -Destination $sealDir
+'Write-Output "LINT_ERRORS: 0"' + "`n" + 'exit 1' | Set-Content -LiteralPath (Join-Path $sealDir 'lint_task.ps1') -Encoding UTF8
+$out = & pwsh -NoProfile -File (Join-Path $sealDir 'seal_plan.ps1') -TaskDir $fx.Proj -Approve -ApprovedBy test 2>&1
+$code = $LASTEXITCODE
+$sealOut = ($out | Out-String)
+Check 'L28 lint 异常 exit 2' ($code -eq 2) "code=$code out=$sealOut"
+Check 'L28 status=lint_failed' ($sealOut -match 'status=lint_failed')
+Check 'L28 不生成封条' (-not (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\PLAN_SEAL.json')))
+
+Write-Host '--- L29 封条拒绝无 ack 的 GOAL 变更 ---'
+$fx = New-SealFixture 'goal-reseal'
+$r = Invoke-Seal $fx
+Check 'L29 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Add-Content -LiteralPath (Join-Path $fx.Proj '.task\GOAL.md') -Value "`n<!-- goal changed -->" -Encoding UTF8
+$r = Invoke-Seal $fx
+Check 'L29 无 ack exit 2' ($r.Code -eq 2) "code=$($r.Code) out=$($r.Output)"
+Check 'L29 status=goal_changed_requires_user' ($r.Output -match 'status=goal_changed_requires_user')
+$r = Invoke-Seal $fx -AckGoalChange
+Check 'L29 ack 后封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Check 'L29 ack 后 status=sealed' ($r.Output -match 'status=sealed')
+
+Write-Host '--- L30 plan_change GOAL 变更需 ack ---'
+$fx = New-AuditFixture 'gate-goal-change'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L30 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Add-Content -LiteralPath (Join-Path $fx.Proj '.task\GOAL.md') -Value "`n<!-- goal changed -->" -Encoding UTF8
+$r = Run-AuditGate $fx @('-Stage', 'plan_change', '-Reason', '目标变更')
+Check 'L30 无 ack exit 4' ($r.Code -eq 4) "code=$($r.Code) out=$($r.Output)"
+Check 'L30 blocked_goal_change' ($r.Output -match 'gate_status=blocked_goal_change')
+$r = Run-AuditGate $fx @('-Stage', 'plan_change', '-Reason', '目标变更', '-AckGoalChange')
+Check 'L30 ack 后 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Check 'L30 ack 后 pass' ($r.Output -match 'gate_status=pass')
 
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }

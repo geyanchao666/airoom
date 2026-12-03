@@ -402,7 +402,7 @@ function Write-VerifyResultFile($r) {
 }
 
 # ---------- 独立审计关卡 ----------
-function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '') {
+function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '', [switch]$GoalChangeAcked) {
     if (-not $auditEnabled) {
         Write-Log "审计关卡跳过（$auditDisabledReason）"
         return 0
@@ -415,6 +415,7 @@ function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '') {
         '-MaxBudgetUsd', $AuditBudgetUsd.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
     )
     if ($Reason) { $gateArgs += @('-Reason', $Reason) }
+    if ($GoalChangeAcked -and $Stage -eq 'plan_change') { $gateArgs += '-AckGoalChange' }
     if ($Stage -in @('step','final')) { $gateArgs += '-SkipVerifier' }
     $out = @(& $pwshExe @gateArgs 2>&1)
     $gateCode = $LASTEXITCODE
@@ -663,6 +664,7 @@ if ($null -eq $loopState) {
 }
 
 # GOAL 门
+$goalAckForSeal = [bool]$AckGoalChange
 if ($AckGoalChange) {
     $needUpdate = (Test-Path -LiteralPath $goalChangedMarker) -or ([string]$loopState.goalHash -ne [string]$goalHash)
     if ($needUpdate) {
@@ -729,7 +731,7 @@ if ($SkipAuditGate) {
     $sealRaw = @(& $pwshExe -NoProfile -File $sealScriptPath -TaskDir $TaskDir -Check 2>&1)
     if ($LASTEXITCODE -ne 0) {
         Write-Log '计划封条与当前 GOAL/PLAN/验证入口不一致：先审计计划变更。'
-        $pc = Invoke-AuditGate 'plan_change' 'run_loop 启动检测到计划变更' 'PLAN/GOAL/验证入口与封条不一致'
+        $pc = Invoke-AuditGate 'plan_change' 'run_loop 启动检测到计划变更' 'PLAN/GOAL/验证入口与封条不一致' -GoalChangeAcked:$goalAckForSeal
         if ($pc -eq 3) {
             Write-Host '审计员 STOP：计划变更被拒绝，不能启动。' -ForegroundColor Red
             Write-AuditStopText
@@ -918,7 +920,7 @@ GOAL 是硬契约；成功信号是 $($goalIds -join ', ')。
                 exit 2
             }
             Write-Log '阶段审计被计划封条挡住：先审批本轮计划变更。'
-            $pc = Invoke-AuditGate 'plan_change' ("第 $round 轮计划变更") ("第 $round 轮 PLAN 与封条不一致：" + ($check.Ids -join ', '))
+            $pc = Invoke-AuditGate 'plan_change' ("第 $round 轮计划变更") ("第 $round 轮 PLAN 与封条不一致：" + ($check.Ids -join ', ')) -GoalChangeAcked:$goalAckForSeal
             if ($pc -eq 3) { Write-Log '审计员 STOP 计划变更；停止。'; Write-AuditStopText; exit 3 }
             if ($pc -ne 0) { Write-Log '计划变更未获审计批准；停止。'; exit 2 }
             $auditCode = Invoke-AuditGate 'step' ("第 $round 轮（计划变更已批准）：目标 " + ($check.Ids -join ', ')) ''
