@@ -445,6 +445,46 @@ $stopPath = Join-Path $fx.Proj '.task\AUDIT_STOP'
 $stopText = if (Test-Path -LiteralPath $stopPath) { Get-Content -LiteralPath $stopPath -Raw -Encoding UTF8 } else { '' }
 Check 'L24 AUDIT_STOP 含 USER 段' ($stopText -match 'USER:')
 
+Write-Host '--- L25 非 Python 测试文件纳入验证清单 ---'
+$fx = New-Fixture 'manifest-multi'
+New-Item -ItemType Directory -Path (Join-Path $fx.Proj 'src\__tests__') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $fx.Proj 'svc') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $fx.Proj 'Tests') -Force | Out-Null
+'export const x = 1' | Set-Content -LiteralPath (Join-Path $fx.Proj 'src\app.js') -Encoding UTF8
+'export const x = 1' | Set-Content -LiteralPath (Join-Path $fx.Proj 'src\__tests__\foo.spec.ts') -Encoding UTF8
+'package svc' | Set-Content -LiteralPath (Join-Path $fx.Proj 'svc\foo_test.go') -Encoding UTF8
+'class FooTests {}' | Set-Content -LiteralPath (Join-Path $fx.Proj 'Tests\FooTests.cs') -Encoding UTF8
+'module.exports = {}' | Set-Content -LiteralPath (Join-Path $fx.Proj 'jest.config.js') -Encoding UTF8
+$r = Run-Loop $fx
+Check 'L25 首次 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+$st = Get-Content -LiteralPath (Join-Path $fx.Proj '.task\loop-state.json') -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+$vm = $st['verifyManifest']
+Check 'L25 __tests__ spec 纳入' $vm.ContainsKey('src/__tests__/foo.spec.ts')
+Check 'L25 Go 测试纳入' $vm.ContainsKey('svc/foo_test.go')
+Check 'L25 C# 测试纳入' $vm.ContainsKey('Tests/FooTests.cs')
+Check 'L25 jest 配置纳入' $vm.ContainsKey('jest.config.js')
+Check 'L25 普通源码不纳入' (-not $vm.ContainsKey('src/app.js'))
+Add-Content -LiteralPath (Join-Path $fx.Proj 'src\__tests__\foo.spec.ts') -Value '// changed' -Encoding UTF8
+$r = Run-Loop $fx
+Check 'L25 改 JS 测试 exit 2' ($r.Code -eq 2) "code=$($r.Code)"
+Check 'L25 写了 VERIFY_CHANGED' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\VERIFY_CHANGED.json'))
+$r = Run-Loop $fx @('-AckVerifyChanges')
+Check 'L25 ack 后不 exit 2' ($r.Code -ne 2) "code=$($r.Code)"
+
+Write-Host '--- L26 并发锁 ---'
+$fx = New-Fixture 'lock-live'
+$liveStart = [string](Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
+@{ pid = $PID; startedTicks = $liveStart; task = $fx.Proj } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $fx.Proj '.task\LOOP.lock') -Encoding UTF8
+$r = Run-Loop $fx
+Check 'L26 已有循环时 exit 1' ($r.Code -eq 1) "code=$($r.Code)"
+Check 'L26 提示已有循环' ($r.Output -match '已有循环在运行')
+Check 'L26 不删除他人锁' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\LOOP.lock'))
+$fx2 = New-Fixture 'lock-stale'
+@{ pid = 2147483647; startedTicks = '0'; task = $fx2.Proj } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $fx2.Proj '.task\LOOP.lock') -Encoding UTF8
+$r = Run-Loop $fx2
+Check 'L26 陈旧锁可恢复 exit 0' ($r.Code -eq 0) "code=$($r.Code)"
+Check 'L26 运行后释放锁' (-not (Test-Path -LiteralPath (Join-Path $fx2.Proj '.task\LOOP.lock')))
+
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }
 exit 0

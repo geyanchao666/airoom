@@ -50,6 +50,7 @@ $tasksPath         = Join-Path $TaskDir 'tasks.ps1'
 $sealPath          = Join-Path $taskMetaDir 'PLAN_SEAL.json'
 $verifyResultPath  = Join-Path $taskMetaDir 'VERIFY_RESULT.txt'
 $auditStopPath     = Join-Path $taskMetaDir 'AUDIT_STOP'
+$lockPath          = Join-Path $taskMetaDir 'LOOP.lock'
 $auditVerdictPath  = Join-Path $taskMetaDir 'AUDIT_VERDICT.json'
 $auditGatePath     = Join-Path $PSScriptRoot 'auditor\audit_gate.ps1'
 $sealScriptPath    = Join-Path $PSScriptRoot 'auditor\seal_plan.ps1'
@@ -68,6 +69,62 @@ function Write-Log($msg) {
     $line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg
     Write-Host $line
     Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
+}
+
+function Test-LockOwnerAlive($info) {
+    if ($null -eq $info) { return $false }
+    $procId = 0
+    if (-not [int]::TryParse([string]$info.pid, [ref]$procId)) { return $false }
+    $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+    if ($null -eq $p) { return $false }
+    $ticks = 0L
+    if (-not [long]::TryParse([string]$info.startedTicks, [ref]$ticks)) { return $false }
+    try {
+        $delta = [Math]::Abs(($p.StartTime.ToUniversalTime().Ticks - $ticks) / [TimeSpan]::TicksPerSecond)
+        return ($delta -lt 2)
+    } catch {
+        return $true
+    }
+}
+
+function Enter-LoopLock {
+    for ($i = 0; $i -lt 2; $i++) {
+        try {
+            $fs = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            try {
+                $info = [ordered]@{
+                    pid = $PID
+                    startedTicks = [string](Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
+                    task = $TaskDir
+                }
+                $bytes = [System.Text.Encoding]::UTF8.GetBytes(($info | ConvertTo-Json -Compress))
+                $fs.Write($bytes, 0, $bytes.Length)
+            } finally { $fs.Dispose() }
+            return $true
+        } catch [System.IO.IOException] {
+            $existing = $null
+            try { $existing = Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable } catch { }
+            if (Test-LockOwnerAlive $existing) {
+                Write-Host ("已有循环在运行（PID {0}）。不要同时跑两个循环。" -f $existing.pid) -ForegroundColor Red
+                return $false
+            }
+            Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $lockPath)) { continue }
+            Write-Host '无法清理旧的 LOOP.lock，请手工检查。' -ForegroundColor Red
+            return $false
+        }
+    }
+    return $false
+}
+
+function Exit-LoopLock {
+    try {
+        if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) { return }
+        $info = Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+        if ([string]$info.pid -eq [string]$PID) {
+            Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
 }
 
 function Get-Sha256([string]$path) {
@@ -179,10 +236,13 @@ function Get-VerifyManifest {
         $rel = $null
         try { $rel = [System.IO.Path]::GetRelativePath($TaskDir, $f.FullName) } catch { $rel = $f.FullName }
         $rel = $rel.Replace('\', '/')
-        $isTestDir = ($rel -match '(^|/)(tests|test)/')
-        $isTestFile = $f.Name -match '^(test_.*\.py|.*_test\.py)$'
+        $isTestDir = ($rel -match '(?i)(^|/)(tests?|__tests__)/')
+        $isTestFile = ($f.Name -match '(?i)^(test_.*\.py|.*_test\.py|.*_test\.go|.*_test\.rb|.*_spec\.rb|.*\.(test|spec)\.(js|mjs|cjs|jsx|ts|tsx|mts|cts)|.*\.tests?\.ps1)$') -or
+                      ($f.Name -cmatch '^.*Tests?\.(cs|java|kt|php)$')
         $isConftest = $f.Name -eq 'conftest.py'
-        $isConfig = ($rel -in @('pytest.ini','tox.ini','setup.cfg','pyproject.toml'))
+        $isConfig = ($rel -in @('pytest.ini','tox.ini','setup.cfg','pyproject.toml')) -or
+                    ($f.Name -in @('phpunit.xml','phpunit.xml.dist','karma.conf.js')) -or
+                    ($f.Name -match '(?i)^(jest|vitest|playwright|cypress)\.config\.[a-z]+$|^\.mocharc\.[a-z]+$')
         if ($isTestDir -or $isTestFile -or $isConftest -or $isConfig) {
             $m[$rel] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
         }
@@ -569,6 +629,9 @@ if (Test-Path -LiteralPath $auditStopPath -PathType Leaf) {
     exit 3
 }
 
+if (-not (Enter-LoopLock)) { exit 1 }
+try {
+
 $worktree = Get-DirtyWorktree
 if ($null -eq $worktree) {
     Write-Log '非 git 仓库或没有 git，跳过工作区脏检查。'
@@ -887,3 +950,7 @@ GOAL 是硬契约；成功信号是 $($goalIds -join ', ')。
 
 Write-Log "达到最大轮次 $MaxRounds，仍未 GOAL_ACHIEVED；停止。可调大 -MaxRounds 或先跑 /review。"
 exit 2
+
+} finally {
+    Exit-LoopLock
+}
