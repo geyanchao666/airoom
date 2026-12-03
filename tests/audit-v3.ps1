@@ -222,8 +222,17 @@ if ($joined -match '审计阶段:') {
     @{ result = $text; session_id = 'fake-audit-session'; total_cost_usd = 0; is_error = $false; usage = @{ input_tokens = 1; output_tokens = 1; cache_read_input_tokens = 0; cache_creation_input_tokens = 0 } } | ConvertTo-Json -Compress
     exit 0
 }
+$promptFile = Join-Path (Get-Location) '.task\fake-prompt.txt'
+if (-not (Test-Path -LiteralPath $promptFile)) { $joined | Set-Content -LiteralPath $promptFile -Encoding UTF8 }
 $ev = Join-Path (Get-Location) '.task\EVIDENCE.md'
 $text = if (Test-Path -LiteralPath $ev) { Get-Content -LiteralPath $ev -Raw -Encoding UTF8 } else { '' }
+$devFile = Join-Path (Get-Location) '.task\fake-deviation'
+if (Test-Path -LiteralPath $devFile) {
+    $reason = (Get-Content -LiteralPath $devFile -Raw -Encoding UTF8).Trim()
+    Add-Content -LiteralPath $ev -Value "`nDIRECTION_DEVIATION: $reason" -Encoding UTF8
+    '{"result":"fake deviation","total_cost_usd":0,"num_turns":1}'
+    exit 0
+}
 if ($text -notmatch '## 行动') {
     Add-Content -LiteralPath $ev -Value "`n## 行动 1`n- 目标：S1`n- 做了什么：fake`n- 验证：fake ok`n- 结果：PASS`n- 目标影响：S1 前进`n- 新发现：无`n- 计划变更：无`n- 风险：A`n`nGOAL_ACHIEVED: fake done" -Encoding UTF8
 } elseif ($text -notmatch '## 最终审查') {
@@ -621,8 +630,40 @@ try {
 } finally { $env:PATH = $oldPath }
 $memText = [System.IO.File]::ReadAllText($memPath, [System.Text.Encoding]::UTF8)
 Check 'L34 审计 exit 0' ($code -eq 0) "code=$code out=$($out | Out-String)"
-Check 'L34 记忆不超过 24000' ($memText.Length -le 24000) "len=$($memText.Length)"
+Check 'L34 记忆不超过 12000' ($memText.Length -le 12000) "len=$($memText.Length)"
 Check 'L34 保留最新审计内容' ($memText -match 'VERDICT: PASS') "len=$($memText.Length)"
+
+Write-Host '--- L35 方向裁决注入与偏离停止 ---'
+$fx = New-AuditLoopFixture 'direction-brief'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L35 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+$verdictPath = Join-Path $fx.Proj '.task\AUDIT_VERDICT.json'
+[ordered]@{
+    verdict = 'CHANGES'
+    direction = 'ADJUST'
+    direction_why = 'fake why'
+    direction_next = 'fake next'
+    direction_not_do = 'fake not do'
+    direction_cut = 'fake cut'
+    direction_user = '无'
+    text = 'fake changes'
+} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $verdictPath -Encoding UTF8
+$r = Run-Loop $fx -maxRounds 1
+Check 'L35 注入后闭环 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+$promptPath = Join-Path $fx.Proj '.task\fake-prompt.txt'
+$prompt = Get-Content -LiteralPath $promptPath -Raw -Encoding UTF8
+Check 'L35 提示含方向裁决' ($prompt -match '上一轮方向裁决：ADJUST') "prompt=$prompt"
+Check 'L35 提示含 NEXT' ($prompt -match 'NEXT: fake next')
+Check 'L35 提示含 NOT_DO' ($prompt -match 'NOT_DO: fake not do')
+Check 'L35 提示含偏离规则' ($prompt -match 'DIRECTION_DEVIATION')
+
+$fx = New-AuditLoopFixture 'direction-deviation'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L35 偏离测试初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+'fake reason' | Set-Content -LiteralPath (Join-Path $fx.Proj '.task\fake-deviation') -Encoding UTF8
+$r = Run-Loop $fx -maxRounds 1
+Check 'L35 偏离方向 exit 1' ($r.Code -eq 1) "code=$($r.Code) out=$($r.Output)"
+Check 'L35 写 DIRECTION_DEVIATION' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\DIRECTION_DEVIATION'))
 
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }

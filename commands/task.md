@@ -80,7 +80,6 @@ description: 把中大型任务变成目标工作台（GOAL + STATE + PLAN + EVI
    - 旧工作台：`GOAL.md`、`STATE.md`、`PLAN.md`、`EVIDENCE.md`、`DONE.md`、`HANDOFF.md`、`REPLAN.md`、`SPEC.md`、`FINDINGS.md`、`verify.ps1`、`BASE`、`baseline/`
    - 旧循环/门禁：`loop-state.json`、`LOOP.log`、`BLOCKED`、`GOAL_CHANGED`、`VERIFY_CHANGED.json`、`TEST_CHANGED.json`、`BASELINE_SEEN`、`BASELINE_TAMPERED`
    - 旧封条/审计：`PLAN_SEAL.json`、`PLAN_CHANGE.json`、`STAGE.json`、`AUDIT_*`、`GATE.log`、`VERIFY_RESULT.txt`
-   - 旧工具日志：`TOOL_LOG.jsonl`
 4. `.task/rejected/` 里已有的旧备份不要动。
 
 不清理的后果：旧封条会让新任务被误判成 GOAL/计划变更；旧 `AUDIT_STOP`/`AUDIT_CYCLES`/`AUDIT_MEMORY` 会直接拦住或污染新任务。
@@ -289,7 +288,7 @@ if ($fail -gt 0) { exit 1 }
 
 4. 按结果处理：
    - `gate_status=pass`：计划已写入 `.task/PLAN_SEAL.json`，可以进入 `/step`。
-   - `gate_status=changes`：先看输出里的 `audit_reason` 段，用一句人话把原因告诉用户；再读 `.task/AUDIT_VERDICT.json`，只改审计指出的计划/目标问题，改完重跑本命令；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
+   - `gate_status=changes`：先看输出里的 `audit_reason` 段，用一句人话把原因告诉用户；再读 `.task/AUDIT_VERDICT.json`，按 `DIRECTION/WHY/NEXT/NOT_DO/CUT` 改计划/目标，不要把方向问题当成证据格式来修；改完重跑本命令；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
    - `gate_status=stop`：停止，把输出里的 `audit_reason` / `AUDIT_VERDICT.json` 的 `USER:` 段用大白话转告用户，等用户处理。
    - `gate_status=blocked_plan_seal` / `error`：按输出修，不要绕过门禁。
    - `gate_status=blocked_goal_change`：GOAL 相对旧封条变了；先向用户确认，再带 `-AckGoalChange` 重跑。

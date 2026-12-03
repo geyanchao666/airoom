@@ -23,8 +23,10 @@ $checks = [ordered]@{
     audit_gate = Test-Path -LiteralPath (Join-Path $SourceDir 'auditor\audit_gate.ps1') -PathType Leaf
     pwsh = [bool](Get-Command pwsh -ErrorAction SilentlyContinue)
     claude = [bool](Get-Command claude -ErrorAction SilentlyContinue)
+    msg = [bool](Get-Command msg.exe -ErrorAction SilentlyContinue)
 }
 foreach ($key in $checks.Keys) { "$key=$($checks[$key])" }
+if (-not $checks.msg) { 'warn=msg.exe 不存在；审计 STOP 仍会响铃并写 AUDIT_STOP，但不会弹本机消息。' }
 
 if ($Check) {
     'install=check_only'

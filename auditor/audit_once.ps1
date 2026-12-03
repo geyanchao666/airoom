@@ -31,7 +31,7 @@ $memoryPath = Join-Path $taskMeta 'AUDIT_MEMORY.md'
 $memory = ''
 if (-not $NoMemory -and (Test-Path -LiteralPath $memoryPath -PathType Leaf)) {
     $memory = [System.IO.File]::ReadAllText($memoryPath, [System.Text.Encoding]::UTF8)
-    if ($memory.Length -gt 12000) { $memory = $memory.Substring($memory.Length - 12000) }
+    if ($memory.Length -gt 6000) { $memory = $memory.Substring($memory.Length - 6000) }
 }
 
 # ---------- 会话状态 ----------
@@ -184,6 +184,38 @@ if ($cliError) {
     }
 }
 
+# ---------- 方向裁决 ----------
+function Get-DirField([string]$source, [string]$name) {
+    $pattern = '(?m)^\s*(?:```[a-zA-Z]*\s*)?\*{0,2}' + [regex]::Escape($name) + '\s*[:：]\s*\*{0,2}(.+)$'
+    $m = [regex]::Match($source, $pattern)
+    if ($m.Success) { return (($m.Groups[1].Value -replace '\*+$', '').Trim()) }
+    return ''
+}
+$direction = ''
+$dirWhy = ''
+$dirNext = ''
+$dirNotDo = ''
+$dirCut = ''
+$dirUser = ''
+if (-not $cliError) {
+    $dm = [regex]::Match($text, '(?m)^\s*(?:```[a-zA-Z]*\s*)?\*{0,2}DIRECTION:\s*\*{0,2}(ON_TRACK|ADJUST|PIVOT|STOP)\b')
+    if ($dm.Success) { $direction = $dm.Groups[1].Value.ToUpperInvariant() }
+    $dirWhy = Get-DirField $text 'WHY'
+    $dirNext = Get-DirField $text 'NEXT'
+    $dirNotDo = Get-DirField $text 'NOT_DO'
+    $dirCut = Get-DirField $text 'CUT'
+    $dirUser = Get-DirField $text 'USER'
+}
+
+# 方向与裁决冲突时，按更严的处理；不允许“方向 STOP、裁决 PASS”。
+if ($direction -in @('PIVOT','STOP') -and $verdict -ne 'STOP') {
+    $verdict = 'STOP'
+    if (-not $parseError) { $parseError = "DIRECTION=$direction；裁决按 STOP 处理" }
+} elseif ($direction -eq 'ADJUST' -and $verdict -eq 'PASS') {
+    $verdict = 'CHANGES'
+    if (-not $parseError) { $parseError = 'DIRECTION=ADJUST；裁决按 CHANGES 处理' }
+}
+
 # ---------- 会话落盘 ----------
 $usedSession = if ($cliSessionId) { $cliSessionId } else { $sessionId }
 $newCount = if ($didResume) { $stageCount + 1 } else { 1 }
@@ -234,6 +266,12 @@ $record = [ordered]@{
     time = $stamp
     stage = $Stage
     verdict = $verdict
+    direction = $direction
+    direction_why = $dirWhy
+    direction_next = $dirNext
+    direction_not_do = $dirNotDo
+    direction_cut = $dirCut
+    direction_user = $dirUser
     exit_code = $exitCode
     duration_ms = $durationMs
     session_id = $usedSession
@@ -253,7 +291,7 @@ $record = [ordered]@{
 $recordPath = Join-Path $taskMeta 'AUDIT_VERDICT.json'
 [System.IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
 
-$line = "[$stamp] stage=$Stage verdict=$verdict exit=$exitCode duration=${durationMs}ms session=$usedSession resumed=$didResume session_stage=$newCount cost=$cost input=$($u.input) output=$($u.output) thinking=$($u.thinking) cache_read=$($u.cacheRead) cache_creation=$($u.cacheCreation)"
+$line = "[$stamp] stage=$Stage verdict=$verdict direction=$direction exit=$exitCode duration=${durationMs}ms session=$usedSession resumed=$didResume session_stage=$newCount cost=$cost input=$($u.input) output=$($u.output) thinking=$($u.thinking) cache_read=$($u.cacheRead) cache_creation=$($u.cacheCreation)"
 Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
 Add-Content -LiteralPath $logPath -Value $text -Encoding UTF8
 Add-Content -LiteralPath $logPath -Value '' -Encoding UTF8
@@ -261,10 +299,10 @@ Add-Content -LiteralPath $logPath -Value '' -Encoding UTF8
 if (-not $NoMemory) {
     Add-Content -LiteralPath $memoryPath -Value "## $stamp · $Stage · $verdict`n$text`n`n" -Encoding UTF8
     try {
-        # 只保留最近 24000 字符；注入侧本来也只取最近 12000，避免文件无限增长。
+        # 只保留最近 12000 字符；注入侧取最近 6000，避免文件无限增长。
         $memText = [System.IO.File]::ReadAllText($memoryPath, [System.Text.Encoding]::UTF8)
-        if ($memText.Length -gt 24000) {
-            [System.IO.File]::WriteAllText($memoryPath, $memText.Substring($memText.Length - 24000), [System.Text.UTF8Encoding]::new($false))
+        if ($memText.Length -gt 12000) {
+            [System.IO.File]::WriteAllText($memoryPath, $memText.Substring($memText.Length - 12000), [System.Text.UTF8Encoding]::new($false))
         }
     } catch { }
 }

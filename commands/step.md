@@ -21,6 +21,7 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
 1. **读** `.task/GOAL.md`、`.task/STATE.md`、`.task/PLAN.md`、`.task/EVIDENCE.md`
    - 缺 GOAL/PLAN/EVIDENCE：告诉用户先运行 `/task <任务描述>`，然后停止
    - GOAL 是硬契约；STATE/PLAN 是当前工作假设，可以改
+   - 有 `.task/AUDIT_VERDICT.json` 的，读 `direction` 段：按 `NEXT/NOT_DO/CUT` 选下一步；要偏离先写 `DIRECTION_DEVIATION: <理由>` 并停下重审
 
 2. **选下一步（不要机械做第一条）**
    - 先做目标自检：目标还是用户要的吗？当前路线还有效吗？有没有更便宜/更简单的方案？有问题就写 `GOAL_CHANGE` 或改 PLAN，不要闷头做。
@@ -69,8 +70,9 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
      ```
    - 用了自定义验证入口的，追加 `-VerifyScript <路径>`；否则审计包会按默认入口找。
    - `gate_status=pass`：继续第 8 步。
-   - `gate_status=changes`：先看输出里的 `audit_reason` 段，用一句人话把原因告诉用户；再读 `.task/AUDIT_VERDICT.json`，只修审计指出的问题；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
-   - `gate_status=stop`：停止，把输出里的 `audit_reason` / `AUDIT_VERDICT.json` 的 `USER:` 段用大白话转告用户，不要继续。
+   - `gate_status=changes`：先看输出里的 `audit_reason` 段，用一句人话把原因告诉用户；再读 `.task/AUDIT_VERDICT.json`。有 `direction` 字段就按 `DIRECTION/WHY/NEXT/NOT_DO/CUT` 执行：`ADJUST` 先改 PLAN 并在 EVIDENCE 写“计划变更：...”，过 `plan_change` 审计前不开新行动；不要把方向问题当成证据格式来修。同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
+   - `gate_status=stop`：停止，把输出里的 `audit_reason` / `AUDIT_VERDICT.json` 的 `USER:` 段用大白话转告用户，不要继续。`DIRECTION=PIVOT/STOP` 同样停止。
+   - 要偏离方向裁决的 `NEXT/NOT_DO/CUT`：先在 EVIDENCE 写 `DIRECTION_DEVIATION: <理由>`，然后停下重审，不要直接继续。
    - `gate_status=blocked_plan_seal`：计划未封存或已变更，先按第 0 节处理，不要继续执行。
    - `gate_status=error` / `seal_failed`：按输出修，不要绕过门禁。
    - 本步写了 `GOAL_ACHIEVED`：把 `-Stage step` 改为 `-Stage final`，在交给用户前跑最终审计；审计 PASS 也不等于用户验收。
@@ -94,4 +96,4 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
 - 报错原样贴，不要总结成"有点问题"
 - 计划封条不是 `status=ok`，不许执行
 - 每步追加 EVIDENCE 后必须过 `audit_gate.ps1 -Stage step`；没有 PASS 不许报告完成
-- 审计 STOP 或连续 CHANGES 未处理，不许继续下一步
+- 审计 STOP、`DIRECTION=PIVOT/STOP` 或连续 CHANGES 未处理，不许继续下一步；偏离 `NEXT/NOT_DO/CUT` 必须先写 `DIRECTION_DEVIATION: <理由>` 并停下重审

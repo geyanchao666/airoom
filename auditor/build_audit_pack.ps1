@@ -34,7 +34,6 @@ $planPath = Join-Path $meta 'PLAN.md'
 $statePath = Join-Path $meta 'STATE.md'
 $evidencePath = Join-Path $meta 'EVIDENCE.md'
 $logPath = Join-Path $meta 'LOOP.log'
-$toolLogPath = Join-Path $meta 'TOOL_LOG.jsonl'
 $stopPath = Join-Path $meta 'AUDIT_STOP'
 $loopStatePath = Join-Path $meta 'loop-state.json'
 $sealPath = Join-Path $meta 'PLAN_SEAL.json'
@@ -52,8 +51,6 @@ if (-not $evidence) { throw "缺少 EVIDENCE.md：$evidencePath" }
 
 $goalHash = Get-Sha $goalPath
 $planHash = Get-PlanHash $planPath
-$stateHash = Get-Sha $statePath
-$evidenceHash = Get-Sha $evidencePath
 
 # ---------- 验证入口 ----------
 $verifyPath = ''
@@ -76,18 +73,6 @@ if ($verifyPath) {
     $verifyHash = Get-Sha $verifyPath
 }
 
-$hashLines = @(
-    "- GOAL.md：$goalHash",
-    "- PLAN.md：$planHash",
-    "- STATE.md：$stateHash",
-    "- EVIDENCE.md：$evidenceHash"
-)
-if ($verifyPath) {
-    $hashLines += "- 验证入口：$verifyRel $verifyHash"
-} else {
-    $hashLines += '- 验证入口：未找到（tasks.ps1 和 .task/verify.ps1 都不存在）'
-}
-
 # ---------- loop-state 对照 ----------
 $loopLines = @()
 if (Test-Path -LiteralPath $loopStatePath -PathType Leaf) {
@@ -99,24 +84,8 @@ if (Test-Path -LiteralPath $loopStatePath -PathType Leaf) {
         $loopLines += "- GOAL 哈希：$goalStatus（当前 $goalHash / 记录 $recordedGoal）"
         $vm = Get-Value $loopState 'verifyManifest'
         if ($null -ne $vm) {
-            if ($vm -is [System.Collections.IDictionary]) { $vkeys = @($vm.Keys | Sort-Object) }
-            else { $vkeys = @($vm.PSObject.Properties.Name | Sort-Object) }
-            $loopLines += "- 验证清单：$($vkeys.Count) 项"
-            $shown = 0
-            foreach ($k in $vkeys) {
-                if ($shown -ge 15) { break }
-                $shown++
-                $expected = [string](Get-Value $vm $k)
-                $p = Join-Path $root ([string]$k)
-                if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
-                    $loopLines += "- $k：缺失（记录 $(Short-Hash $expected)）"
-                } else {
-                    $now = Get-Sha $p
-                    $st = if ($now -eq $expected) { '一致' } else { '已改' }
-                    $loopLines += "- $k：$st（当前 $(Short-Hash $now) / 记录 $(Short-Hash $expected)）"
-                }
-            }
-            if ($vkeys.Count -gt $shown) { $loopLines += "- …另有 $($vkeys.Count - $shown) 项未展开" }
+            $vkeys = if ($vm -is [System.Collections.IDictionary]) { @($vm.Keys) } else { @($vm.PSObject.Properties.Name) }
+            $loopLines += "- 验证清单：$($vkeys.Count) 项（明细由宿主核对，不展开）"
         }
         $updated = [string](Get-Value $loopState 'updated')
         if ($updated) { $loopLines += "- 更新时间：$updated" }
@@ -129,6 +98,11 @@ if (Test-Path -LiteralPath $loopStatePath -PathType Leaf) {
 
 # ---------- 计划封条 ----------
 $sealLines = @()
+if ($verifyPath) {
+    $sealLines += "- 验证入口：$verifyRel"
+} else {
+    $sealLines += '- 验证入口：未找到（tasks.ps1 和 .task/verify.ps1 都不存在）'
+}
 if (-not (Test-Path -LiteralPath $sealPath -PathType Leaf)) {
     $sealLines += '- 未启用（PLAN_SEAL.json 不存在）'
 } else {
@@ -165,12 +139,7 @@ if (Test-Path -LiteralPath $planChangePath -PathType Leaf) {
         $pcTime = [string](Get-Value $pc 'detectedAt')
         $pcBy = [string](Get-Value $pc 'approvedBy')
         $pcReason = [string](Get-Value $pc 'reason')
-        $pcOld = Get-Value $pc 'old'
-        $pcNew = Get-Value $pc 'new'
         $planChangeLines += "- 最近一次计划变更：$pcTime；批准人：$pcBy；原因：$pcReason"
-        $planChangeLines += "- PLAN 哈希：$(Short-Hash ([string](Get-Value $pcOld 'planSha256'))) -> $(Short-Hash ([string](Get-Value $pcNew 'planSha256')))"
-        $planChangeLines += "- GOAL 哈希：$(Short-Hash ([string](Get-Value $pcOld 'goalSha256'))) -> $(Short-Hash ([string](Get-Value $pcNew 'goalSha256')))"
-        $planChangeLines += "- 验证入口哈希：$(Short-Hash ([string](Get-Value $pcOld 'verifySha256'))) -> $(Short-Hash ([string](Get-Value $pcNew 'verifySha256')))"
     } catch {
         $planChangeLines += "- PLAN_CHANGE.json 解析失败：$($_.Exception.Message)"
     }
@@ -221,13 +190,13 @@ if ($isGit -and $gitCmd) {
         if ($status.Count -eq 0) {
             $changeLines += '  （工作区干净）'
         } else {
-            foreach ($s in ($status | Select-Object -First 40)) { $changeLines += "  $s" }
-            if ($status.Count -gt 40) { $changeLines += "  …另有 $($status.Count - 40) 项" }
+            foreach ($s in ($status | Select-Object -First 20)) { $changeLines += "  $s" }
+            if ($status.Count -gt 20) { $changeLines += "  …另有 $($status.Count - 20) 项" }
         }
         $diff = @(& git -C $root diff --stat 2>$null)
         if ($LASTEXITCODE -eq 0 -and $diff.Count -gt 0) {
             $changeLines += '- git diff --stat：'
-            foreach ($d in ($diff | Select-Object -First 20)) { $changeLines += "  $d" }
+            foreach ($d in ($diff | Select-Object -First 10)) { $changeLines += "  $d" }
         }
     } else {
         $changeLines += '- git status 失败，回退到最近修改文件。'
@@ -235,37 +204,10 @@ if ($isGit -and $gitCmd) {
     }
 }
 if (-not $isGit) {
-    $changeLines += '- 非 git 仓库；最近 24 小时修改的文件（最多 25 个，深度 5）：'
-    $recent = @(Get-ChildItem -LiteralPath $root -File -Recurse -Depth 5 -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.LastWriteTime -gt (Get-Date).AddHours(-24) -and
-            $_.FullName -notmatch '[\\/](\.git|\.task|node_modules|\.venv|venv|env|__pycache__|\.pytest_cache|dist|build|\.next|\.nuxt|\.cache|coverage|target|bin|obj|\.gradle|\.idea|\.vscode)[\\/]'
-        } |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 25)
-    if ($recent.Count -eq 0) {
-        $changeLines += '  （无）'
-    } else {
-        foreach ($f in $recent) {
-            $rel = [System.IO.Path]::GetRelativePath($root, $f.FullName)
-            $changeLines += "  $($f.LastWriteTime.ToString('MM-dd HH:mm'))  $rel"
-        }
-    }
+    $changeLines += '- 非 git 仓库：变更以 EVIDENCE 为准。'
 }
 
-# ---------- 工具日志与 STOP 标记 ----------
-$toolLogLines = @()
-if (Test-Path -LiteralPath $toolLogPath -PathType Leaf) {
-    try {
-        $tails = @(Get-Content -LiteralPath $toolLogPath -Tail 8 -Encoding UTF8)
-        if ($tails.Count -eq 0) { $toolLogLines += '- TOOL_LOG.jsonl 为空。' }
-        else { foreach ($l in $tails) { $toolLogLines += "- $l" } }
-    } catch {
-        $toolLogLines += "- TOOL_LOG.jsonl 读取失败：$($_.Exception.Message)"
-    }
-} else {
-    $toolLogLines += '- 无 TOOL_LOG.jsonl（钩子未启用，或本会话没有写操作）。'
-}
-
+# ---------- STOP 标记 ----------
 $stopLines = @()
 if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
     $stopLines += '- 存在 .task/AUDIT_STOP：审计已要求停止并联系用户，禁止继续修改。'
@@ -277,7 +219,7 @@ if (Test-Path -LiteralPath $stopPath -PathType Leaf) {
 # ---------- 日志与历史裁决 ----------
 $logText = ''
 if (Test-Path -LiteralPath $logPath -PathType Leaf) {
-    try { $logText = (Get-Content -LiteralPath $logPath -Tail 10 -Encoding UTF8) -join "`n" }
+    try { $logText = (Get-Content -LiteralPath $logPath -Tail 8 -Encoding UTF8) -join "`n" }
     catch { $logText = "读取失败：$($_.Exception.Message)" }
 } else {
     $logText = '（无 LOOP.log）'
@@ -341,7 +283,6 @@ function New-PackText {
     $vr = Limit-Text $VerifierResult $VerifierMax 'start'
     $seal = Limit-Text ($sealLines -join "`n") 1500 'start'
     $pc = Limit-Text ($planChangeLines -join "`n") 1200 'start'
-    $tl = Limit-Text ($toolLogLines -join "`n") 1800 'end'
     $stopShown = Limit-Text ($stopLines -join "`n") 1000 'start'
     $audit = Limit-Text ($auditLines -join "`n") 1200 'start'
     $stage = Limit-Text $stageRecord 1000 'start'
@@ -351,9 +292,6 @@ function New-PackText {
     $t1.Add('')
     $t1.Add('### STOP 标记')
     $t1.Add($stopShown)
-    $t1.Add('')
-    $t1.Add('### 文件哈希')
-    foreach ($l in $hashLines) { $t1.Add($l) }
     $t1.Add('')
     $t1.Add('### loop-state 对照')
     foreach ($l in $loopLines) { $t1.Add($l) }
@@ -373,9 +311,6 @@ function New-PackText {
     $t1.Add('')
     $t1.Add('### 变更清单')
     $t1.Add($ch)
-    $t1.Add('')
-    $t1.Add('### 工具日志末尾')
-    $t1.Add($tl)
     $t1.Add('')
     $t1.Add('### 运行日志末尾')
     $t1.Add($lg)

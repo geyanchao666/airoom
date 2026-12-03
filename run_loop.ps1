@@ -502,6 +502,28 @@ function Write-BlockedMarker([string]$reason) {
     [System.IO.File]::WriteAllText($blockedMarker, $reason, $utf8NoBom)
 }
 
+function Get-DirectionBrief {
+    if (-not (Test-Path -LiteralPath $auditVerdictPath -PathType Leaf)) { return '' }
+    try {
+        $av = Get-Content -LiteralPath $auditVerdictPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $d = [string]$av.direction
+        if (-not $d) { return '' }
+        $lines = @("上一轮方向裁决：$d")
+        foreach ($f in @(
+            @('WHY', 'direction_why'),
+            @('NEXT', 'direction_next'),
+            @('NOT_DO', 'direction_not_do'),
+            @('CUT', 'direction_cut'),
+            @('USER', 'direction_user')
+        )) {
+            $v = [string]$av.($f[1])
+            if ($v) { $lines += ("- {0}: {1}" -f $f[0], $v) }
+        }
+        $lines += '执行规则：ADJUST 先按 NEXT 改 PLAN，并在 EVIDENCE 写“计划变更：...”，plan_change 审计通过前不开新行动；PIVOT/STOP 停止等用户；偏离 NEXT/NOT_DO/CUT 必须先写 DIRECTION_DEVIATION: <理由> 并停止。'
+        return ($lines -join "`n")
+    } catch { return '' }
+}
+
 function Invoke-FinalReview {
     $v = Invoke-Verifier
     Write-VerifyResult $v
@@ -784,19 +806,21 @@ for ($round = 1; $round -le $MaxRounds; $round++) {
     $evidenceBefore = Read-Text $evidencePath
     $planBeforeHash = Get-Sha256 $planPath
     Write-Log "----- 第 $round 轮 -----"
+    $directionBrief = Get-DirectionBrief
 
     $prompt = @"
 读取 .task/GOAL.md、.task/STATE.md、.task/PLAN.md、.task/EVIDENCE.md。
 GOAL 是硬契约；成功信号是 $($goalIds -join ', ')。
-上一轮外部验证：$lastVerifyText。未通过可能是中间状态，继续推进；但写 GOAL_ACHIEVED 前必须让它通过。
-上一轮审计裁决：$lastAuditText。若为 CHANGES，先读 .task/AUDIT_VERDICT.json，按 CHANGES/USER 段修正，不要直接开新行动。
+$directionBrief
+上一轮外部验证：$lastVerifyText。未通过可能是中间状态，继续推进；但写 GOAL_ACHIEVED 前必须通过。
+上一轮审计：$lastAuditText。若没有方向裁决且为 CHANGES，先读 .task/AUDIT_VERDICT.json，按 CHANGES/USER 段修正，不要开新行动。
 
-1. 先做目标自检：目标还是用户要的吗？当前路线还有效吗？有没有更便宜/更简单的方案？有问题就写 GOAL_CHANGE 或改 PLAN，不要闷头做。
-1b. 如果任务涉及外部 API、选型、安装、配置，而 STATE 还没有「外部信息与来源」，先用 WebSearch 查官方文档/GitHub/标准（至少 3 个专业来源），把结论和 URL 写进 STATE，再推进。
-2. 再想：现在哪个成功信号最需要推进？哪个行动收益最大/风险最低？不要机械做 PLAN 第一条；PLAN 的顺序可以改。
-3. 选一个行动，做它。只做一个可验证的行动。
+1. 目标自检：目标还是用户要的吗？当前路线还有效吗？有没有更便宜/更简单的方案？有问题写 GOAL_CHANGE 或改 PLAN，不要闷头做。
+1b. 涉及外部 API/选型/安装/配置且 STATE 没有「外部信息与来源」的，先用 WebSearch 查官方文档/GitHub/标准（至少 3 个专业来源），把结论和 URL 写进 STATE，再推进。
+2. 选最需要推进的 S<id>，做收益最大/风险最低的行动；不要机械做 PLAN 第一条，顺序可以改。
+3. 只做一个可验证行动；动手前说清楚要改哪些文件。
 4. 运行验证，把真实输出写进 EVIDENCE。
-5. 在 .task/EVIDENCE.md 末尾追加一个行动块，格式：
+5. 在 .task/EVIDENCE.md 末尾追加行动块：
 ## 行动 <序号>
 - 目标：S<id>
 - 做了什么：...
@@ -808,11 +832,11 @@ GOAL 是硬契约；成功信号是 $($goalIds -join ', ')。
 - 风险：A/B/C
 
 规则：
-- 不要改 .task/GOAL.md；目标有问题就写一行 GOAL_CHANGE: <理由> 并停止。
-- 不要改验证脚本/测试；不要改 .task/loop-state.json。
-- PLAN 可以改：在 PLAN 的“计划变更记录”写原因，并在 EVIDENCE 写“计划变更：...”。
-- 如果做不下去，写一行 BLOCKED: <原因> 并停止。
-- 如果所有成功信号都达成，写一行 GOAL_ACHIEVED: <证据摘要>。
+- 不改 .task/GOAL.md；目标有问题写 GOAL_CHANGE: <理由> 并停。
+- 不改验证脚本/测试；不改 .task/loop-state.json。
+- PLAN 可以改：在“计划变更记录”写原因，并在 EVIDENCE 写“计划变更：...”。
+- 做不下去写 BLOCKED: <原因> 并停。
+- 所有成功信号达成写 GOAL_ACHIEVED: <证据摘要>。
 - EVIDENCE 只能追加，不能覆盖。
 "@
 
@@ -864,6 +888,13 @@ GOAL 是硬契约；成功信号是 $($goalIds -join ', ')。
     if ($blocked) {
         Write-BlockedMarker $blocked
         Write-Log ('模型报告 BLOCKED: ' + $blocked)
+        exit 1
+    }
+    $deviation = Get-Marker $appended 'DIRECTION_DEVIATION'
+    if ($deviation) {
+        [System.IO.File]::WriteAllText((Join-Path $taskMetaDir 'DIRECTION_DEVIATION'), ((Get-Date -Format o) + "`n" + $deviation), $utf8NoBom)
+        Write-Log ('模型偏离方向裁决: ' + $deviation)
+        Write-Log '已停止；先重审方向，确认后再继续。'
         exit 1
     }
 
