@@ -67,6 +67,8 @@ description: 执行目标工作台的下一步：自己选行动，写清目标�
    - `gate_status=pass`：继续第 8 步。
    - `gate_status=changes`：读 `.task/AUDIT_VERDICT.json`，只修审计指出的问题；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
    - `gate_status=stop`：停止，把 `AUDIT_VERDICT.json` 里的 `USER:` 段原样转告用户，不要继续。
+   - `gate_status=blocked_plan_seal`：计划未封存或已变更，先按第 0 节处理，不要继续执行。
+   - `gate_status=error` / `seal_failed`：按输出修，不要绕过门禁。
    - 本步写了 `GOAL_ACHIEVED`：把 `-Stage step` 改为 `-Stage final`，在交给用户前跑最终审计；审计 PASS 也不等于用户验收。
 
 8. **停下报告**

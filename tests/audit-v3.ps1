@@ -174,6 +174,39 @@ function Invoke-Seal($fx, [switch]$Check) {
     return [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($out | Out-String) }
 }
 
+function New-AuditFixture([string]$name) {
+    $fx = New-SealFixture $name
+    $bin = Join-Path $fx.Root 'bin'
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    @'
+$mode = 'PASS'
+$mf = Join-Path (Get-Location) '.task\fake-verdict'
+if (Test-Path -LiteralPath $mf) { $mode = (Get-Content -LiteralPath $mf -Raw -Encoding UTF8).Trim() }
+$text = "VERDICT: $mode`nGOAL: fake`nINFO: fake`nPATH: fake`nCHANGES:`n1. none"
+if ($mode -eq 'STOP') { $text += "`nUSER: fake stop; 选项A / 选项B" }
+@{ result = $text; session_id = 'fake-audit-session'; total_cost_usd = 0; is_error = $false; usage = @{ input_tokens = 1; output_tokens = 1; cache_read_input_tokens = 0; cache_creation_input_tokens = 0 } } | ConvertTo-Json -Compress
+exit 0
+'@ | Set-Content -LiteralPath (Join-Path $bin 'claude.ps1') -Encoding UTF8
+    return $fx
+}
+
+function Set-AuditMode($fx, [string]$mode) {
+    $mode | Set-Content -LiteralPath (Join-Path $fx.Proj '.task\fake-verdict') -Encoding UTF8
+}
+
+function Run-AuditGate($fx, [string[]]$extra = @()) {
+    $oldPath = $env:PATH
+    $env:PATH = (Join-Path $fx.Root 'bin') + ';' + $oldPath
+    try {
+        $gate = Join-Path $auditorDir 'audit_gate.ps1'
+        $a = @('-NoProfile', '-File', $gate, '-TaskDir', $fx.Proj) + $extra
+        $out = & pwsh @a 2>&1
+        return [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($out | Out-String) }
+    } finally {
+        $env:PATH = $oldPath
+    }
+}
+
 Write-Host '--- L1 正常闭环 ---'
 $fx = New-Fixture 'normal'
 $r = Run-Loop $fx
@@ -341,6 +374,65 @@ $changed = $planText -replace '- \[ \] A1: 实现功能', '- [ ] A1: 实现功�
 [System.IO.File]::WriteAllText($planPath, $changed, [System.Text.UTF8Encoding]::new($false))
 $r = Invoke-Seal $fx -Check
 Check 'L19 改行动文本触发 changed' (($r.Code -eq 2) -and ($r.Output -match 'status=changed')) "code=$($r.Code) out=$($r.Output)"
+
+Write-Host '--- L20 计划门 PASS 封存 ---'
+$fx = New-AuditFixture 'gate-plan-pass'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '计划门测试')
+Check 'L20 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Check 'L20 gate_status=pass' ($r.Output -match 'gate_status=pass')
+Check 'L20 生成封条' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\PLAN_SEAL.json'))
+
+Write-Host '--- L21 无封条拒绝 step ---'
+$fx = New-AuditFixture 'gate-noseal'
+$r = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 'step')
+Check 'L21 exit 4' ($r.Code -eq 4) "code=$($r.Code) out=$($r.Output)"
+Check 'L21 blocked_plan_seal' ($r.Output -match 'gate_status=blocked_plan_seal')
+
+Write-Host '--- L22 plan_change 审计并重封 ---'
+$fx = New-AuditFixture 'gate-plan-change'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L22 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+$sealPath = Join-Path $fx.Proj '.task\PLAN_SEAL.json'
+$before = (Get-Content -LiteralPath $sealPath -Raw -Encoding UTF8 | ConvertFrom-Json).planSha256
+$planPath = Join-Path $fx.Proj '.task\PLAN.md'
+$planText = [System.IO.File]::ReadAllText($planPath, [System.Text.Encoding]::UTF8)
+$changed = $planText -replace 'A1: 实现功能', 'A1: 实现功能 v2'
+[System.IO.File]::WriteAllText($planPath, $changed, [System.Text.UTF8Encoding]::new($false))
+$r = Invoke-Seal $fx -Check
+Check 'L22 改计划后封条 changed' (($r.Code -eq 2) -and ($r.Output -match 'status=changed')) "code=$($r.Code) out=$($r.Output)"
+$r = Run-AuditGate $fx @('-Stage', 'plan_change', '-Reason', '调整 A1 描述')
+Check 'L22 plan_change exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Check 'L22 gate_status=pass' ($r.Output -match 'gate_status=pass')
+$after = (Get-Content -LiteralPath $sealPath -Raw -Encoding UTF8 | ConvertFrom-Json).planSha256
+Check 'L22 封条已更新' ($before -ne $after)
+$r = Invoke-Seal $fx -Check
+Check 'L22 重封后 ok' (($r.Code -eq 0) -and ($r.Output -match 'status=ok')) "code=$($r.Code) out=$($r.Output)"
+
+Write-Host '--- L23 连续 CHANGES 升级 STOP ---'
+$fx = New-AuditFixture 'gate-changes-stop'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L23 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Set-AuditMode $fx 'CHANGES'
+$r1 = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 's1')
+$r2 = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 's2')
+$r3 = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 's3')
+Check 'L23 第1次 CHANGES exit 2' ($r1.Code -eq 2) "code=$($r1.Code) out=$($r1.Output)"
+Check 'L23 第2次 CHANGES exit 2' ($r2.Code -eq 2) "code=$($r2.Code) out=$($r2.Output)"
+Check 'L23 第3次升级 STOP exit 3' ($r3.Code -eq 3) "code=$($r3.Code) out=$($r3.Output)"
+Check 'L23 gate_status=stop' ($r3.Output -match 'gate_status=stop')
+Check 'L23 写 AUDIT_STOP' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\AUDIT_STOP'))
+
+Write-Host '--- L24 STOP 写 USER 段 ---'
+$fx = New-AuditFixture 'gate-stop-direct'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L24 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Set-AuditMode $fx 'STOP'
+$r = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 'stop')
+Check 'L24 exit 3' ($r.Code -eq 3) "code=$($r.Code) out=$($r.Output)"
+Check 'L24 gate_status=stop' ($r.Output -match 'gate_status=stop')
+$stopPath = Join-Path $fx.Proj '.task\AUDIT_STOP'
+$stopText = if (Test-Path -LiteralPath $stopPath) { Get-Content -LiteralPath $stopPath -Raw -Encoding UTF8 } else { '' }
+Check 'L24 AUDIT_STOP 含 USER 段' ($stopText -match 'USER:')
 
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }
