@@ -421,6 +421,10 @@ function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '', [
     $gateCode = $LASTEXITCODE
     $text = (@($out) | Out-String).TrimEnd()
     if ($text) { Add-Content -LiteralPath $logPath -Value $text -Encoding UTF8 }
+    if ($gateCode -eq 2 -and $text) {
+        Write-Host '--- 审计员要求修改（原因如下）---' -ForegroundColor Yellow
+        Write-Host $text
+    }
     Write-Log "审计关卡：stage=$Stage exit=$gateCode"
     return $gateCode
 }

@@ -69,6 +69,17 @@ function Write-GateLog([string]$line) {
     Add-Content -LiteralPath $gateLogPath -Value ("[" + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + "] " + $line) -Encoding UTF8
 }
 
+function Write-AuditReason([string]$text) {
+    # 只在拦住任务（CHANGES/STOP）时打印，PASS 保持安静。
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        Write-Output 'audit_reason=(审计未返回原因；看 .task/AUDIT_VERDICT.json)'
+        return
+    }
+    Write-Output 'audit_reason_begin'
+    Write-Output $text.Trim()
+    Write-Output 'audit_reason_end'
+}
+
 function Invoke-SealCheck {
     $raw = & $pwshExe -NoProfile -File $sealScript -TaskDir $root -Check 2>&1
     return [pscustomobject]@{
@@ -299,6 +310,7 @@ if ($verdict -eq 'STOP') {
     $stopText = "time=$((Get-Date).ToString('o'))`nstage=$Stage`n$auditText`n"
     [System.IO.File]::WriteAllText($stopPath, $stopText, [System.Text.UTF8Encoding]::new($false))
     Write-Output 'gate_status=stop'
+    Write-AuditReason $auditText
     Write-GateLog "stage=$Stage verdict=STOP audit_exit=$auditExit"
     try { [System.Media.SystemSounds]::Exclamation.Play() } catch { }
     try { & msg.exe * "Claude 审计 STOP：$Stage。详见 .task\AUDIT_VERDICT.json" 2>$null | Out-Null } catch { }
@@ -307,6 +319,7 @@ if ($verdict -eq 'STOP') {
 
 if ($verdict -eq 'CHANGES') {
     Write-Output 'gate_status=changes'
+    Write-AuditReason $auditText
     Write-GateLog "stage=$Stage verdict=CHANGES audit_exit=$auditExit changes=$prevChanges"
     exit 2
 }

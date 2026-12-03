@@ -208,6 +208,33 @@ function Set-AuditMode($fx, [string]$mode) {
     $mode | Set-Content -LiteralPath (Join-Path $fx.Proj '.task\fake-verdict') -Encoding UTF8
 }
 
+function New-AuditLoopFixture([string]$name) {
+    $fx = New-SealFixture $name
+    $bin = Join-Path $fx.Root 'bin'
+    $fake = @'
+$joined = $args -join "`n"
+if ($joined -match '审计阶段:') {
+    $mode = 'PASS'
+    $mf = Join-Path (Get-Location) '.task\fake-verdict'
+    if (Test-Path -LiteralPath $mf) { $mode = (Get-Content -LiteralPath $mf -Raw -Encoding UTF8).Trim() }
+    $text = "VERDICT: $mode`nGOAL: fake 目标一致`nINFO: fake 信息够`nPATH: fake 路径可行`nCHANGES:`n1. 先修正 fake 问题"
+    if ($mode -eq 'STOP') { $text += "`nUSER: fake stop; 选项A / 选项B" }
+    @{ result = $text; session_id = 'fake-audit-session'; total_cost_usd = 0; is_error = $false; usage = @{ input_tokens = 1; output_tokens = 1; cache_read_input_tokens = 0; cache_creation_input_tokens = 0 } } | ConvertTo-Json -Compress
+    exit 0
+}
+$ev = Join-Path (Get-Location) '.task\EVIDENCE.md'
+$text = if (Test-Path -LiteralPath $ev) { Get-Content -LiteralPath $ev -Raw -Encoding UTF8 } else { '' }
+if ($text -notmatch '## 行动') {
+    Add-Content -LiteralPath $ev -Value "`n## 行动 1`n- 目标：S1`n- 做了什么：fake`n- 验证：fake ok`n- 结果：PASS`n- 目标影响：S1 前进`n- 新发现：无`n- 计划变更：无`n- 风险：A`n`nGOAL_ACHIEVED: fake done" -Encoding UTF8
+} elseif ($text -notmatch '## 最终审查') {
+    Add-Content -LiteralPath $ev -Value "`n## 最终审查`n- S1: PASS — fake`n- 结论：可以交付" -Encoding UTF8
+}
+'{"result":"fake ok","total_cost_usd":0,"num_turns":1}'
+'@
+    Write-FakeClaude $bin $fake
+    return [pscustomobject]@{ Root = $fx.Root; Proj = $fx.Proj; Bin = $bin }
+}
+
 function Run-AuditGate($fx, [string[]]$extra = @()) {
     $oldPath = $env:PATH
     $env:PATH = (Join-Path $fx.Root 'bin') + ';' + $oldPath
@@ -394,6 +421,7 @@ $fx = New-AuditFixture 'gate-plan-pass'
 $r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '计划门测试')
 Check 'L20 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
 Check 'L20 gate_status=pass' ($r.Output -match 'gate_status=pass')
+Check 'L20 PASS 不打印审计原因' (-not ($r.Output -match 'audit_reason_begin')) "out=$($r.Output)"
 Check 'L20 生成封条' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\PLAN_SEAL.json'))
 
 Write-Host '--- L21 无封条拒绝 step ---'
@@ -431,8 +459,10 @@ $r1 = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 's1')
 $r2 = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 's2')
 $r3 = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 's3')
 Check 'L23 第1次 CHANGES exit 2' ($r1.Code -eq 2) "code=$($r1.Code) out=$($r1.Output)"
+Check 'L23 CHANGES 打印审计原因' (($r1.Output -match 'audit_reason_begin') -and ($r1.Output -match 'GOAL: fake')) "out=$($r1.Output)"
 Check 'L23 第2次 CHANGES exit 2' ($r2.Code -eq 2) "code=$($r2.Code) out=$($r2.Output)"
 Check 'L23 第3次升级 STOP exit 3' ($r3.Code -eq 3) "code=$($r3.Code) out=$($r3.Output)"
+Check 'L23 升级 STOP 打印审计原因' (($r3.Output -match 'audit_reason_begin') -and ($r3.Output -match 'CHANGES:')) "out=$($r3.Output)"
 Check 'L23 gate_status=stop' ($r3.Output -match 'gate_status=stop')
 Check 'L23 写 AUDIT_STOP' (Test-Path -LiteralPath (Join-Path $fx.Proj '.task\AUDIT_STOP'))
 
@@ -444,6 +474,7 @@ Set-AuditMode $fx 'STOP'
 $r = Run-AuditGate $fx @('-Stage', 'step', '-StageNote', 'stop')
 Check 'L24 exit 3' ($r.Code -eq 3) "code=$($r.Code) out=$($r.Output)"
 Check 'L24 gate_status=stop' ($r.Output -match 'gate_status=stop')
+Check 'L24 STOP 打印 USER 原因' (($r.Output -match 'audit_reason_begin') -and ($r.Output -match 'USER:')) "out=$($r.Output)"
 $stopPath = Join-Path $fx.Proj '.task\AUDIT_STOP'
 $stopText = if (Test-Path -LiteralPath $stopPath) { Get-Content -LiteralPath $stopPath -Raw -Encoding UTF8 } else { '' }
 Check 'L24 AUDIT_STOP 含 USER 段' ($stopText -match 'USER:')
@@ -534,6 +565,16 @@ Check 'L30 blocked_goal_change' ($r.Output -match 'gate_status=blocked_goal_chan
 $r = Run-AuditGate $fx @('-Stage', 'plan_change', '-Reason', '目标变更', '-AckGoalChange')
 Check 'L30 ack 后 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
 Check 'L30 ack 后 pass' ($r.Output -match 'gate_status=pass')
+
+Write-Host '--- L31 run_loop 审计 CHANGES 显示原因 ---'
+$fx = New-AuditLoopFixture 'loop-audit-changes'
+$r = Run-AuditGate $fx @('-Stage', 'plan', '-ApprovePlan', '-StageNote', '初始计划')
+Check 'L31 初始封存 exit 0' ($r.Code -eq 0) "code=$($r.Code) out=$($r.Output)"
+Set-AuditMode $fx 'CHANGES'
+$r = Run-Loop $fx -maxRounds 1
+Check 'L31 CHANGES 被拦住 exit 2' ($r.Code -eq 2) "code=$($r.Code) out=$($r.Output)"
+Check 'L31 输出含审计原因' (($r.Output -match '审计员要求修改') -or ($r.Output -match 'audit_reason_begin')) "out=$($r.Output)"
+Check 'L31 原因含 GOAL/CHANGES' (($r.Output -match 'GOAL: fake') -or ($r.Output -match 'CHANGES:')) "out=$($r.Output)"
 
 Write-Host "=== 结果: PASS $($script:pass) / FAIL $($script:fail) ==="
 if ($script:fail -gt 0) { exit 1 }

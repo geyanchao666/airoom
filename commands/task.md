@@ -283,8 +283,8 @@ if ($fail -gt 0) { exit 1 }
 
 4. 按结果处理：
    - `gate_status=pass`：计划已写入 `.task/PLAN_SEAL.json`，可以进入 `/step`。
-   - `gate_status=changes`：读 `.task/AUDIT_VERDICT.json`，只改审计指出的计划/目标问题，改完重跑本命令；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
-   - `gate_status=stop`：停止，把 `AUDIT_VERDICT.json` 里的 `USER:` 段原样转告用户，等用户处理。
+   - `gate_status=changes`：先看输出里的 `audit_reason` 段，用一句人话把原因告诉用户；再读 `.task/AUDIT_VERDICT.json`，只改审计指出的计划/目标问题，改完重跑本命令；同一阶段最多 2 次 CHANGES，第 3 次会 STOP。
+   - `gate_status=stop`：停止，把输出里的 `audit_reason` / `AUDIT_VERDICT.json` 的 `USER:` 段用大白话转告用户，等用户处理。
    - `gate_status=blocked_plan_seal` / `error`：按输出修，不要绕过门禁。
    - `gate_status=blocked_goal_change`：GOAL 相对旧封条变了；先向用户确认，再带 `-AckGoalChange` 重跑。
 5. 门禁通过前，不许改业务代码、配置或系统状态。
