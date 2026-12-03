@@ -185,7 +185,8 @@ if (Test-Path -LiteralPath $stagePath -PathType Leaf) {
         $sj = Get-Content -LiteralPath $stagePath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
         $sjStage = [string](Get-Value $sj 'stage')
         $sjNote = [string](Get-Value $sj 'note')
-        $sjUpdated = [string](Get-Value $sj 'updated')
+        $sjUpdated = [string](Get-Value $sj 'time')
+        if (-not $sjUpdated) { $sjUpdated = [string](Get-Value $sj 'updated') }
         $stageRecord = "- STAGE.json：stage=$sjStage；note=$sjNote；updated=$sjUpdated"
         if (-not $StageNote -and $sjNote) { $StageNote = $sjNote }
     } catch {

@@ -19,6 +19,8 @@ pwsh -File $env:USERPROFILE\.claude\workflow\install.ps1
 
 `install.ps1` 会复制三个命令到 `~/.claude/commands`，并检查 `pwsh`、`claude`、`run_loop.ps1`、`audit_gate.ps1` 是否就位；只检查不复制用 `-Check`。
 
+运行环境：Windows + PowerShell 7（`pwsh`），需要 `claude` CLI 在 PATH；脚本按当前 CLI 的 `-p`、`--output-format json`、`--session-id`/`--resume` 参数编写，升级 CLI 后先跑 `tests/audit-v3.ps1` 和一次真实审计。命令文件默认引用 `$env:USERPROFILE\.claude\workflow`；装到其他目录需要同步改命令里的路径。
+
 中任务：
 
 ```text
@@ -137,7 +139,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 | 退出码 | 含义 |
 |---|---|
 | `0` | 外部验证通过 + 最终审查没有 FAIL/无法验证 + 最终审计 PASS（人工验收项仍待确认） |
-| `1` | 最终审查时外部验证失败 / BLOCKED / 无有效证据 / 超时 / 最终审查 FAIL |
+| `1` | 启动时工作区有未提交改动（未加 `-AllowDirty`）/ 最终审查时外部验证失败 / BLOCKED / 无有效证据 / 超时 / 最终审查 FAIL |
 | `2` | 缺 GOAL 或验证入口 / 验证变更未 ack / 轮次用完 / 最终审查调用异常或缺 S / 审计 CHANGES 未解决 / 计划变更未获批准 |
 | `3` | GOAL 变更未 ack / 模型提出 `GOAL_CHANGE` / 审计 `STOP`（含已存在 `AUDIT_STOP` 拒绝启动） |
 
@@ -170,6 +172,8 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 - 任务本身要新增测试时也会触发 `VERIFY_CHANGED`；这是有意的防放水门。确认是纯新增/未削弱原有断言后，用 `-AckVerifyChanges` 放行。
 - 最终审查和审计员都是同一个模型；关键交付建议用更强的模型跑 `/review`。
 - 审计员只读、看审计包，不是沙箱，也可能判错；它拦的是目标漂移/无意义工作/路径走不通，不替代外部验证和你的验收。
+- 审计包只带 `git diff --stat` 和验证入口哈希，不带代码 diff 正文；审计员可用只读工具自己抽查，但默认最多 3 次工具调用，审的是目标/证据/路径一致性，不是实现质量。
+- 长任务的 EVIDENCE 只追加不压缩，轮次多时上下文和成本会线性上涨；审计记忆只注入最近 12000 字符。
 - 审计复用同一会话以命中缓存；`AUDIT_SESSION.json` 记录 session id 和阶段数，超过 20 个阶段自动滚动；想强制新鲜可删该文件或用 `-FreshSession`。`AUDIT_MEMORY.md` 仍会累积，供滚动后注入（上限 12000 字符）。
 
 ## 项目模板与固定命令

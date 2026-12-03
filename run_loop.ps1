@@ -374,6 +374,12 @@ function Invoke-AuditGate([string]$Stage, [string]$Note, [string]$Reason = '') {
     return $gateCode
 }
 
+function Write-AuditStopText {
+    if (Test-Path -LiteralPath $auditStopPath -PathType Leaf) {
+        Write-Host ((Get-Content -LiteralPath $auditStopPath -Raw -Encoding UTF8).TrimEnd()) -ForegroundColor Red
+    }
+}
+
 # ---------- 调模型 ----------
 function Invoke-Claude([string]$prompt) {
     $stderrFile = Join-Path ([System.IO.Path]::GetTempPath()) ('claude-stderr-' + [guid]::NewGuid().ToString('N') + '.txt')
@@ -673,6 +679,7 @@ if ($SkipAuditGate) {
         $pc = Invoke-AuditGate 'plan_change' 'run_loop 启动检测到计划变更' 'PLAN/GOAL/验证入口与封条不一致'
         if ($pc -eq 3) {
             Write-Host '审计员 STOP：计划变更被拒绝，不能启动。' -ForegroundColor Red
+            Write-AuditStopText
             exit 3
         }
         if ($pc -ne 0) {
@@ -859,12 +866,13 @@ GOAL 是硬契约；成功信号是 $($goalIds -join ', ')。
             }
             Write-Log '阶段审计被计划封条挡住：先审批本轮计划变更。'
             $pc = Invoke-AuditGate 'plan_change' ("第 $round 轮计划变更") ("第 $round 轮 PLAN 与封条不一致：" + ($check.Ids -join ', '))
-            if ($pc -eq 3) { Write-Log '审计员 STOP 计划变更；停止。'; exit 3 }
+            if ($pc -eq 3) { Write-Log '审计员 STOP 计划变更；停止。'; Write-AuditStopText; exit 3 }
             if ($pc -ne 0) { Write-Log '计划变更未获审计批准；停止。'; exit 2 }
             $auditCode = Invoke-AuditGate 'step' ("第 $round 轮（计划变更已批准）：目标 " + ($check.Ids -join ', ')) ''
         }
         if ($auditCode -eq 3) {
             Write-Log '阶段审计 STOP：停止，等待用户处理。'
+            Write-AuditStopText
             exit 3
         }
         if ($auditCode -eq 2) {
