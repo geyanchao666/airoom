@@ -143,7 +143,7 @@ pwsh -File $env:USERPROFILE\.claude\workflow\run_loop.ps1 -TaskDir C:\path\to\pr
 | 退出码 | 含义 |
 |---|---|
 | `0` | 外部验证通过 + 最终审查没有 FAIL/无法验证 + 最终审计 PASS（人工验收项仍待确认） |
-| `1` | 启动时工作区有未提交改动（未加 `-AllowDirty`）/ 最终审查时外部验证失败 / BLOCKED / 无有效证据 / 超时 / 最终审查 FAIL |
+| `1` | 已有循环在运行（`.task/LOOP.lock`）/ 启动时工作区有未提交改动（未加 `-AllowDirty`）/ 最终审查时外部验证失败 / BLOCKED / 无有效证据 / 超时 / 最终审查 FAIL |
 | `2` | 缺 GOAL 或验证入口 / 验证变更未 ack / 轮次用完 / 最终审查调用异常或缺 S / 审计 CHANGES 未解决 / 计划变更未获批准 |
 | `3` | GOAL 变更未 ack / 模型提出 `GOAL_CHANGE` / 审计 `STOP`（含已存在 `AUDIT_STOP` 拒绝启动） |
 

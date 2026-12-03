@@ -3,7 +3,7 @@
 # 用法:
 #   pwsh -NoProfile -File seal_plan.ps1 -TaskDir <项目根> -Check
 #   pwsh -NoProfile -File seal_plan.ps1 -TaskDir <项目根> -Approve -ApprovedBy user
-#   pwsh -NoProfile -File seal_plan.ps1 -TaskDir <项目根> -Approve -ApprovedBy auditor -Reason "执行中发现 X，调整 A3"
+#   pwsh -NoProfile -File seal_plan.ps1 -TaskDir <项目根> -Approve -ApprovedBy auditor -Reason "执行中发现 X，调整 A3" [-AckGoalChange]
 param(
     [Parameter(Mandatory=$true)][string]$TaskDir,
     [switch]$Check,

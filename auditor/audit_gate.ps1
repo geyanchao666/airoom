@@ -4,7 +4,7 @@
 #   pwsh -NoProfile -File audit_gate.ps1 -TaskDir <项目根> -Stage plan -ApprovePlan
 #   pwsh -NoProfile -File audit_gate.ps1 -TaskDir <项目根> -Stage step -StageNote "A1 完成" -VerifierCommand "python -m pytest -q tests/test_x.py -k a1"
 #   pwsh -NoProfile -File audit_gate.ps1 -TaskDir <项目根> -Stage final -StageNote "准备交付"
-#   pwsh -NoProfile -File audit_gate.ps1 -TaskDir <项目根> -Stage plan_change -Reason "执行中发现 X，调整 A3"
+#   pwsh -NoProfile -File audit_gate.ps1 -TaskDir <项目根> -Stage plan_change -Reason "执行中发现 X，调整 A3" [-AckGoalChange]
 param(
     [Parameter(Mandatory=$true)][string]$TaskDir,
     [Parameter(Mandatory=$true)][ValidateSet('plan','step','final','plan_change')][string]$Stage,
